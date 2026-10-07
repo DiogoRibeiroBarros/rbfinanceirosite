@@ -11,7 +11,7 @@
     "directory": "public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/app", "/financeiro"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "rbfinanceiro-prod", "database_id": "34f15c8c-f3c6-44e2-9200-34f7686b29e5", "migrations_dir": "database/migrations" }
