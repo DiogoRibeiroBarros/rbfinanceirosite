@@ -7,19 +7,21 @@ export interface Env {
 }
 
 type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
+type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const tokenHash = async (value: string) => { const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)); return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join(''); };
 const bearer = (request: Request) => request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
 async function tenantContext(request: Request, env: Env): Promise<TenantContext | null> {
   const token = bearer(request); if (!token) return null;
-  const row = await env.DB.prepare('SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?').bind(await tokenHash(token), new Date().toISOString()).first<TenantContext>();
+  const row = await env.DB.prepare('SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?').bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>();
   return row ? { userId: row.user_id, tenantId: row.tenant_id, role: row.role, sessionId: row.session_id } : null;
 }
 const requireTenant = async (request: Request, env: Env) => { const context = await tenantContext(request, env); if (!context) throw new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: { 'content-type': 'application/json' } }); return context; };
 
-export class TenantSyncCoordinator extends DurableObject {
-  async fetch(request: Request) { return new Response(JSON.stringify({ ok: true, coordinator: this.ctx.id.toString() }), { headers: { 'content-type': 'application/json' } }); }
+export class TenantSyncCoordinator {
+  constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
+  async fetch(_request: Request) { return new Response(JSON.stringify({ ok: true, coordinator: this.state.id.toString() }), { headers: { 'content-type': 'application/json' } }); }
 }
 
 export default { async fetch(request: Request, env: Env): Promise<Response> {
