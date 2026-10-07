@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rbfinanceirosite-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-07",
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  },
+  "assets": { "directory": "public", "binding": "ASSETS" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "rbfinanceiro-dev", "database_id": "local-development", "migrations_dir": "database/migrations" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SYNC_COORDINATOR", "class_name": "TenantSyncCoordinator" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantSyncCoordinator"] }],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "rbfinanceiro-backups-dev" }]
+}
