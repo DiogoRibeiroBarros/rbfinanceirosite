@@ -15,6 +15,35 @@
   function markWebMode() {
     document.documentElement.dataset.platform = 'web';
     hideDesktopOnlyControls();
+    var screenTitle = document.querySelector('#screen-title');
+    if (screenTitle && screenTitle.textContent.trim() === 'Minha conta' && !document.querySelector('#rb-web-account-plan')) {
+      fetch('/api/v1/account', { headers: { authorization: 'Bearer ' + window.localStorage.getItem('rb_gestao_auth_token') } }).then(function (response) { return response.ok ? response.json() : null; }).then(function (account) {
+        if (!account || !screenTitle) return;
+        var content = document.querySelector('#content'); if (!content) return;
+        var card = document.createElement('section'); card.id = 'rb-web-account-plan'; card.className = 'card';
+        var expiry = account.plan === 'VIP' ? 'Vitalícia' : (account.plan_expires_at ? new Date(account.plan_expires_at).toLocaleDateString('pt-BR') : 'Não definida');
+        card.innerHTML = '<div class="settings-heading"><div><span class="settings-kicker">CONTA LOGADA</span><div class="card-title">' + String(account.name || '') + '</div><p class="card-subtitle">' + String(account.email || '') + '</p></div><span class="pill green">' + String(account.plan || 'FREE') + '</span></div><div class="grid grid-3"><div><small>Status</small><strong>' + String(account.status || 'active') + '</strong></div><div><small>Plano</small><strong>' + String(account.plan || 'FREE') + '</strong></div><div><small>Vencimento</small><strong>' + expiry + '</strong></div></div>';
+        content.prepend(card);
+      }).catch(function () {});
+    }
+    var settingsPage = document.querySelector('#settings-page .settings-container');
+    if (settingsPage && !document.querySelector('#rb-web-import-card')) {
+      var card = document.createElement('section'); card.id = 'rb-web-import-card'; card.className = 'card settings-section';
+      card.innerHTML = '<div class="settings-heading"><div><span class="settings-kicker">DADOS</span><div class="card-title">Importar base do aplicativo Windows</div><p class="card-subtitle">Carregue o JSON exportado no desktop para esta conta.</p></div><span class="settings-icon">⇧</span></div><input id="rb-web-import-file" type="file" accept="application/json,.json" hidden><button type="button" class="lime-btn" id="rb-web-import-button">Importar base desktop</button><span id="rb-web-import-status" class="form-note"></span>';
+      settingsPage.appendChild(card);
+      card.querySelector('#rb-web-import-button').onclick = function () { card.querySelector('#rb-web-import-file').click(); };
+      card.querySelector('#rb-web-import-file').onchange = async function (event) {
+        var file = event.target.files[0]; if (!file) return;
+        var status = card.querySelector('#rb-web-import-status'); status.textContent = 'Importando…';
+        try {
+          var raw = JSON.parse(await file.text()); if (!raw.profileStore || !raw.profileStore.sharedData) throw new Error('Selecione um JSON exportado pelo aplicativo Windows.');
+          var token = window.localStorage.getItem('rb_gestao_auth_token'); var response = await fetch('/api/v1/import/desktop', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify(raw) }); var result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'Falha na importação.');
+          window.sessionStorage.removeItem('rb_desktop_import_checked_' + tenant); status.textContent = 'Base importada. Recarregando…'; window.setTimeout(function () { window.location.reload(); }, 400);
+        } catch (error) { status.textContent = error.message || 'Não foi possível importar a base.'; }
+        event.target.value = '';
+      };
+    }
     if (window.RBStorageService && !window.RBStorageService.prototype.__rbApiSync) {
       var save = window.RBStorageService.prototype.save;
       window.RBStorageService.prototype.save = function (value) {
