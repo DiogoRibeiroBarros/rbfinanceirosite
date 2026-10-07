@@ -9,11 +9,11 @@
   },
   "assets": { "directory": "public", "binding": "ASSETS" },
   "d1_databases": [
-    { "binding": "DB", "database_name": "rbfinanceiro-dev", "database_id": "local-development", "migrations_dir": "database/migrations" }
+    { "binding": "DB", "database_name": "rbfinanceiro-prod", "database_id": "34f15c8c-f3c6-44e2-9200-34f7686b29e5", "migrations_dir": "database/migrations" }
   ],
   "durable_objects": {
     "bindings": [{ "name": "SYNC_COORDINATOR", "class_name": "TenantSyncCoordinator" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantSyncCoordinator"] }],
-  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "rbfinanceiro-backups-dev" }]
+  // R2 será adicionado após habilitar R2 na conta Cloudflare; a API atual não depende dele.
 }
