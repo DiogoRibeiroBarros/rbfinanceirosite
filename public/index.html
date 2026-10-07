@@ -31,6 +31,7 @@
       if(action==='approve'){const row=el.closest('.list-row');if(row)row.innerHTML='<span><strong>Solicitação aprovada.</strong><br><small class="muted">O dispositivo já pode sincronizar.</small></span>';toast('Dispositivo aprovado');return}
       if(action==='refresh'){render();toast('Lista atualizada');return}if(action==='save'){toast('Configurações salvas');return}
     },true);
+    new MutationObserver(()=>document.querySelectorAll('#modal-form').forEach(f=>f.noValidate=true)).observe(document.body,{childList:true,subtree:true});
   </script>
 </body>
 </html>
