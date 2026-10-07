@@ -1,6 +1,7 @@
 (function(root){
  'use strict';
- var KEY='rb_gestao_financeira_profiles_v1',LEGACY='rb_gestao_financeira_windows_v120';
+ var tenant=(typeof location!=='undefined'&&location.search)?(new URLSearchParams(location.search).get('tenant')||'local'):'local';
+ var KEY='rb_gestao_financeira_profiles_v1_'+tenant.replace(/[^a-zA-Z0-9_-]/g,''),LEGACY='rb_gestao_financeira_windows_v120_'+tenant.replace(/[^a-zA-Z0-9_-]/g,'');
  function StorageService(storage,bridge){this.storage=storage;this.bridge=bridge;this.failed=false;}
  StorageService.prototype.checkpoint=function(){var raw=this.storage.getItem(KEY)||this.storage.getItem(LEGACY);if(raw)this.storage.setItem(KEY+'_pre_migration_'+Date.now(),raw);};
  StorageService.prototype.load=function(){

@@ -12,6 +12,16 @@ type SessionRow = { session_id: string; user_id: string; tenant_id: string; role
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const tokenHash = async (value: string) => { const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)); return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join(''); };
 const bearer = (request: Request) => request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
+const id = () => crypto.randomUUID();
+const normalizeEmail = (value: unknown) => String(value || '').trim().toLowerCase();
+const passwordHash = async (password: string, salt = crypto.randomUUID().replaceAll('-', '')) => {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 120000, hash: 'SHA-256' }, key, 256);
+  return `pbkdf2$${salt}$${[...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+};
+const verifyPassword = async (password: string, stored: string) => { const [, salt, expected] = stored.split('$'); return !!salt && !!expected && (await passwordHash(password, salt)).split('$')[2] === expected; };
+const body = async (request: Request) => await request.json().catch(() => ({})) as Record<string, unknown>;
+const sessionResponse = (token: string, context: { userId: string; tenantId: string; role: string }) => json({ token, user: context });
 async function tenantContext(request: Request, env: Env): Promise<TenantContext | null> {
   const token = bearer(request); if (!token) return null;
   const row = await env.DB.prepare('SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?').bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>();
@@ -29,11 +39,36 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } });
   try {
     if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
+    if (url.pathname === '/api/v1/auth/register' && request.method === 'POST') {
+      const input = await body(request); const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
+      if (name.length < 2 || !email.includes('@') || password.length < 8) return json({ error: 'Nome, e-mail e senha de pelo menos 8 caracteres são obrigatórios.' }, 400);
+      const existing = await env.DB.prepare('SELECT id FROM users WHERE lower(email)=lower(?)').bind(email).first<{ id: string }>(); if (existing) return json({ error: 'Este e-mail já está cadastrado.' }, 409);
+      const now = new Date().toISOString(); const tenantId = id(); const userId = id(); const sessionId = id(); const token = `${id()}${id()}`; const hash = await passwordHash(password);
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO tenants (id,name,status,created_at) VALUES (?,?,?,?)').bind(tenantId, `Conta de ${name}`, 'active', now),
+        env.DB.prepare('INSERT INTO users (id,tenant_id,name,email,password_hash,role,status,created_at) VALUES (?,?,?,?,?,?,?,?)').bind(userId, tenantId, name, email, hash, 'owner', 'active', now),
+        env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)').bind(sessionId, userId, await tokenHash(token), new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(), now)
+      ]);
+      return sessionResponse(token, { userId, tenantId, role: 'owner' });
+    }
+    if (url.pathname === '/api/v1/auth/login' && request.method === 'POST') {
+      const input = await body(request); const email = normalizeEmail(input.email); const password = String(input.password || '');
+      const user = await env.DB.prepare('SELECT id,tenant_id,role,password_hash,status FROM users WHERE lower(email)=lower(?) LIMIT 1').bind(email).first<{ id: string; tenant_id: string; role: string; password_hash: string; status: string }>();
+      if (!user || user.status !== 'active' || !(await verifyPassword(password, user.password_hash))) return json({ error: 'E-mail ou senha inválidos.' }, 401);
+      const token = `${id()}${id()}`; const now = new Date().toISOString(); await env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)').bind(id(), user.id, await tokenHash(token), new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(), now).run();
+      return sessionResponse(token, { userId: user.id, tenantId: user.tenant_id, role: user.role });
+    }
+    if (url.pathname === '/api/v1/auth/logout' && request.method === 'POST') { const context = await requireTenant(request, env); await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=?').bind(new Date().toISOString(), context.sessionId).run(); return json({ ok: true }); }
     if (url.pathname === '/api/v1/me' && request.method === 'GET') { const context = await requireTenant(request, env); return json(context); }
     if (url.pathname === '/api/v1/tenant/summary' && request.method === 'GET') { const context = await requireTenant(request, env); const result = await env.DB.prepare('SELECT COUNT(*) AS records FROM financial_records WHERE tenant_id=?').bind(context.tenantId).first<{ records: number }>(); return json({ tenantId: context.tenantId, records: Number(result?.records || 0) }); }
+    if (url.pathname === '/api/v1/records' && request.method === 'GET') { const context = await requireTenant(request, env); const kind = url.searchParams.get('kind'); const result = kind ? await env.DB.prepare('SELECT id,kind,payload_json,created_at,updated_at FROM financial_records WHERE tenant_id=? AND kind=? ORDER BY updated_at DESC').bind(context.tenantId, kind).all() : await env.DB.prepare('SELECT id,kind,payload_json,created_at,updated_at FROM financial_records WHERE tenant_id=? ORDER BY updated_at DESC').bind(context.tenantId).all(); return json({ records: result.results }); }
+    if (url.pathname === '/api/v1/records' && request.method === 'POST') { const context = await requireTenant(request, env); const input = await body(request); const recordId = String(input.id || id()); const kind = String(input.kind || 'general'); const payload = JSON.stringify(input.payload ?? {}); const now = new Date().toISOString(); await env.DB.prepare('INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id').bind(recordId, context.tenantId, kind, payload, now, now).run(); return json({ ok: true, id: recordId, tenantId: context.tenantId }); }
+    if (url.pathname === '/api/v1/admin/overview' && request.method === 'GET') { const context = await requireTenant(request, env); if (!['owner', 'admin'].includes(context.role)) return json({ error: 'Acesso administrativo necessário.' }, 403); const clients = await env.DB.prepare('SELECT COUNT(*) AS value FROM users').first<{ value: number }>(); const devices = await env.DB.prepare('SELECT COUNT(*) AS value FROM devices WHERE revoked_at IS NULL').first<{ value: number }>(); return json({ clients: Number(clients?.value || 0), devices: Number(devices?.value || 0) }); }
     if (url.pathname.startsWith('/api/')) return json({ error: 'Endpoint não encontrado' }, 404);
     if (url.pathname === '/financeiro' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/financeiro.html', request.url), request));
     if (url.pathname === '/app' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/app-clone/index.html', request.url), request));
+    if (url.pathname === '/gestao' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/gestao.html', request.url), request));
+    if (url.pathname === '/admin' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/index.html', request.url), request));
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return json({ error: 'Not found' }, 404);
   } catch (error) { if (error instanceof Response) return error; console.error(JSON.stringify({ error: String(error) })); return json({ error: 'Erro interno' }, 500); }

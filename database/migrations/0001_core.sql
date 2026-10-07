@@ -8,3 +8,4 @@ CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant ON devices(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_records_tenant ON financial_records(tenant_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_global ON users(lower(email));

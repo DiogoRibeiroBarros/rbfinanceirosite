@@ -15,6 +15,16 @@
   function markWebMode() {
     document.documentElement.dataset.platform = 'web';
     hideDesktopOnlyControls();
+    if (window.RBStorageService && !window.RBStorageService.prototype.__rbApiSync) {
+      var save = window.RBStorageService.prototype.save;
+      window.RBStorageService.prototype.save = function (value) {
+        var result = save.call(this, value);
+        var token = window.localStorage.getItem('rb_gestao_auth_token');
+        if (token) fetch('/api/v1/records', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify({ kind: 'profile_store', payload: value }) }).catch(function () {});
+        return result;
+      };
+      window.RBStorageService.prototype.__rbApiSync = true;
+    }
   }
   new MutationObserver(hideDesktopOnlyControls).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('DOMContentLoaded', markWebMode);
