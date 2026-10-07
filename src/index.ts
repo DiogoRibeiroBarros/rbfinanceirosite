@@ -28,9 +28,10 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } });
   try {
-    if (url.pathname === '/health') return json({ ok: true, service: 'rbfinanceirosite-api', version: 1 });
+    if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
     if (url.pathname === '/api/v1/me' && request.method === 'GET') { const context = await requireTenant(request, env); return json(context); }
     if (url.pathname === '/api/v1/tenant/summary' && request.method === 'GET') { const context = await requireTenant(request, env); const result = await env.DB.prepare('SELECT COUNT(*) AS records FROM financial_records WHERE tenant_id=?').bind(context.tenantId).first<{ records: number }>(); return json({ tenantId: context.tenantId, records: Number(result?.records || 0) }); }
+    if (url.pathname.startsWith('/api/')) return json({ error: 'Endpoint não encontrado' }, 404);
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return json({ error: 'Not found' }, 404);
   } catch (error) { if (error instanceof Response) return error; console.error(JSON.stringify({ error: String(error) })); return json({ error: 'Erro interno' }, 500); }
