@@ -25,6 +25,18 @@
       };
       window.RBStorageService.prototype.__rbApiSync = true;
     }
+    var token = window.localStorage.getItem('rb_gestao_auth_token');
+    var tenant = new URLSearchParams(window.location.search).get('tenant') || 'local';
+    var checkKey = 'rb_desktop_import_checked_' + tenant;
+    var profileKey = 'rb_gestao_financeira_profiles_v1_' + tenant.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (token && !window.sessionStorage.getItem(checkKey)) {
+      window.sessionStorage.setItem(checkKey, '1');
+      fetch('/api/v1/records?kind=desktop_backup', { headers: { authorization: 'Bearer ' + token } }).then(function (response) { return response.ok ? response.json() : null; }).then(function (data) {
+        var row = data && data.records && data.records[0];
+        if (!row || !row.payload_json) return;
+        try { var imported = JSON.parse(row.payload_json); if (imported && imported.profiles && imported.sharedData) { window.localStorage.setItem(profileKey, JSON.stringify(imported)); window.location.reload(); } } catch (_) {}
+      }).catch(function () {});
+    }
   }
   new MutationObserver(hideDesktopOnlyControls).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('DOMContentLoaded', markWebMode);
