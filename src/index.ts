@@ -16,7 +16,7 @@ const id = () => crypto.randomUUID();
 const normalizeEmail = (value: unknown) => String(value || '').trim().toLowerCase();
 const passwordHash = async (password: string, salt = crypto.randomUUID().replaceAll('-', '')) => {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 120000, hash: 'SHA-256' }, key, 256);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, key, 256);
   return `pbkdf2$${salt}$${[...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 };
 const verifyPassword = async (password: string, stored: string) => { const [, salt, expected] = stored.split('$'); return !!salt && !!expected && (await passwordHash(password, salt)).split('$')[2] === expected; };
