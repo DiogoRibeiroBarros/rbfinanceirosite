@@ -49,7 +49,7 @@
   }
 
   function clients() {
-    const rows = filteredClients().map((client) => `<tr data-client-id="${esc(client.id)}"><td><strong>${esc(client.name)}</strong><br><small class="muted">${esc(client.email)}</small></td><td>${esc(client.plan)}</td><td><span class="status ${client.status === 'active' ? 'ok' : 'off'}">${statusLabel(client.status)}</span></td><td>${Number(client.devices || 0)}</td><td><div class="actions"><button class="btn" data-action="edit-client" data-id="${esc(client.id)}">Editar</button>${client.role === 'admin' ? '' : `<button class="btn btn-danger" data-action="toggle-client" data-id="${esc(client.id)}">${client.status === 'active' ? 'Bloquear' : 'Ativar'}</button>`}</div></td></tr>`).join('');
+    const rows = filteredClients().map((client) => `<tr data-client-id="${esc(client.id)}"><td><strong>${esc(client.name)}</strong><br><small class="muted">${esc(client.email)}</small></td><td>${esc(client.plan)}</td><td><span class="status ${client.status === 'active' ? 'ok' : 'off'}">${statusLabel(client.status)}</span></td><td>${Number(client.devices || 0)}</td><td><div class="actions"><button class="btn" data-action="edit-client" data-id="${esc(client.id)}">Editar</button>${client.role === 'admin' ? '' : `<button class="btn btn-danger" data-action="toggle-client" data-id="${esc(client.id)}">${client.status === 'active' ? 'Bloquear' : 'Ativar'}</button><button class="btn btn-danger" data-action="delete-client" data-id="${esc(client.id)}">Excluir</button>`}</div></td></tr>`).join('');
     return head('CLIENTES', 'Contas cadastradas', 'Cadastros persistidos no banco de produção.', '<button class="btn btn-primary" data-action="new-client">Cadastrar cliente</button>') +
       `<div class="card table-card"><div class="toolbar"><input id="client-search" placeholder="Buscar nome ou e-mail" value="${esc(state.search)}"><select id="client-plan"><option value="ALL">Todos os planos</option>${['FREE', 'PRO', 'BUSINESS', 'VIP'].map((plan) => `<option value="${plan}" ${state.plan === plan ? 'selected' : ''}>${plan}</option>`).join('')}</select><button class="btn" data-action="refresh">Atualizar</button></div><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Status</th><th>Dispositivos</th><th>Ações</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">Nenhum cliente encontrado.</td></tr>'}</tbody></table></div>`;
   }
@@ -123,6 +123,13 @@
       const client = state.clients.find((item) => item.id === button.dataset.id); if (!client) return;
       button.disabled = true;
       try { await api(`/api/v1/admin/clients/${encodeURIComponent(client.id)}`, { method: 'PUT', data: { ...client, password: '', status: client.status === 'active' ? 'blocked' : 'active' } }); await refreshAdminData(); render(); toast(client.status === 'active' ? 'Cliente bloqueado.' : 'Cliente ativado.'); } catch (error) { button.disabled = false; toast(error.message, true); }
+      return;
+    }
+    if (action === 'delete-client') {
+      const client = state.clients.find((item) => item.id === button.dataset.id); if (!client) return;
+      if (!window.confirm(`Excluir permanentemente a conta de ${client.name} (${client.email})? Todos os dados financeiros e dispositivos dessa conta serão removidos.`)) return;
+      button.disabled = true;
+      try { await api(`/api/v1/admin/clients/${encodeURIComponent(client.id)}`, { method: 'DELETE' }); await refreshAdminData(); render(); toast('Usuário excluído permanentemente.'); } catch (error) { button.disabled = false; toast(error.message, true); }
       return;
     }
     if (action === 'refresh') { button.disabled = true; try { await refreshAdminData(); render(); toast('Dados atualizados.'); } catch (error) { button.disabled = false; toast(error.message, true); } }

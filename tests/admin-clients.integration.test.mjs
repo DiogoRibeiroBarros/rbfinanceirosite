@@ -73,5 +73,12 @@ test('admin cadastra cliente persistente e o cliente autentica no próprio tenan
     assert.equal((await api(`/api/v1/admin/clients/${customer.id}`, admin.token, { ...payload, status: 'active' }, 'PUT')).status, 200);
     assert.equal((await api('/api/v1/auth/login', null, { email: customerEmail, password: changedPassword })).status, 200);
   });
-});
 
+  await t.test('exclusão remove permanentemente a conta criada, sem permitir excluir o administrador', async () => {
+    assert.equal((await api(`/api/v1/admin/clients/${admin.user.userId}`, admin.token, undefined, 'DELETE')).status, 400);
+    const removed = await api(`/api/v1/admin/clients/${customer.id}`, admin.token, undefined, 'DELETE');
+    assert.equal(removed.status, 200);
+    assert.equal((await api('/api/v1/auth/login', null, { email: customerEmail, password: changedPassword })).status, 401);
+    assert.equal(localSql(`SELECT COUNT(*) AS count FROM users WHERE id='${customer.id}'`)[0].results[0].count, 0);
+  });
+});

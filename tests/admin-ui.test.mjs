@@ -10,8 +10,16 @@ test('painel carrega o controlador persistente e mantém o legado inativo', () =
   assert.match(html, /type="application\/json" id="legacy-admin-script"/);
   assert.match(html, /<script src="\/admin-app\.js" defer><\/script>/);
   assert.match(script, /api\/v1\/admin\/clients/);
+  assert.match(script, /data-action="delete-client"/);
+  assert.match(script, /method: 'DELETE'/);
   assert.match(script, /Cliente cadastrado e pronto para login/);
   assert.doesNotMatch(script, /state\.clients\.push/);
+});
+
+test('site financeiro mantém a área de backup visível', () => {
+  const adapter = readFileSync(new URL('../public/app-clone/web-adapter.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(adapter, /hiddenLabels = \['backup'/);
+  assert.match(readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8'), /data-action="save-local-backup"/);
 });
 
 test('erros de cadastro são exibidos dentro do modal', () => {

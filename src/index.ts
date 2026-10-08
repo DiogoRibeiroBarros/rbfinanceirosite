@@ -209,6 +209,31 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       ]);
       return json({ ok: true, client: { id: userId, tenantId, name, email, role: 'owner', plan, planExpiresAt: expiry?.value ?? null, status, createdAt: now, devices: 0 } }, 201);
     }
+    if (url.pathname.startsWith('/api/v1/admin/clients/') && request.method === 'DELETE') {
+      const context = await requireAdmin(request, env); const userId = decodeURIComponent(url.pathname.slice('/api/v1/admin/clients/'.length));
+      if (!userId || userId.includes('/') || userId === context.userId) return json({ error: 'A conta administradora não pode ser excluída por esta tela.' }, 400);
+      const target = await env.DB.prepare('SELECT id,tenant_id,role,name,email FROM users WHERE id=?').bind(userId).first<{ id: string; tenant_id: string; role: string; name: string; email: string }>();
+      if (!target) return json({ error: 'Cliente não encontrado.' }, 404);
+      if (target.role === 'admin') return json({ error: 'A conta administradora principal não pode ser excluída.' }, 400);
+      const now = new Date().toISOString();
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'admin.client.deleted', JSON.stringify({ targetUserId: target.id, targetTenantId: target.tenant_id, email: target.email }), now),
+        env.DB.prepare('DELETE FROM mobile_credentials WHERE device_id IN (SELECT id FROM devices WHERE user_id=? AND tenant_id=?)').bind(target.id, target.tenant_id),
+        env.DB.prepare('DELETE FROM mobile_pairing_codes WHERE user_id=? AND tenant_id=?').bind(target.id, target.tenant_id),
+        env.DB.prepare('DELETE FROM mobile_pairing_requests WHERE user_id=? AND tenant_id=?').bind(target.id, target.tenant_id),
+        env.DB.prepare('DELETE FROM mobile_sync_receipts WHERE tenant_id=?').bind(target.tenant_id),
+        env.DB.prepare('DELETE FROM tenant_profile_revisions WHERE tenant_id=?').bind(target.tenant_id),
+        env.DB.prepare('DELETE FROM tenant_profile_stores WHERE tenant_id=?').bind(target.tenant_id),
+        env.DB.prepare('DELETE FROM financial_records WHERE tenant_id=?').bind(target.tenant_id),
+        env.DB.prepare('DELETE FROM subscription_payments WHERE tenant_id=?').bind(target.tenant_id),
+        env.DB.prepare('DELETE FROM user_profiles WHERE user_id=?').bind(target.id),
+        env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(target.id),
+        env.DB.prepare('DELETE FROM devices WHERE user_id=? AND tenant_id=?').bind(target.id, target.tenant_id),
+        env.DB.prepare('DELETE FROM users WHERE id=? AND tenant_id=?').bind(target.id, target.tenant_id),
+        env.DB.prepare('DELETE FROM tenants WHERE id=?').bind(target.tenant_id)
+      ]);
+      return json({ ok: true, deletedUserId: target.id });
+    }
     if (url.pathname.startsWith('/api/v1/admin/clients/') && request.method === 'PUT') {
       const context = await requireAdmin(request, env); const userId = decodeURIComponent(url.pathname.slice('/api/v1/admin/clients/'.length)); const input = await body(request);
       if (!userId || userId.includes('/')) return json({ error: 'Cliente inválido.' }, 400);

@@ -1,7 +1,7 @@
 /* Browser adaptations for desktop-only controls and tenant storage. */
 (function () {
   'use strict';
-  var hiddenLabels = ['backup', 'atualização', 'atualizacao', 'conexão', 'conexao', 'conectar ao desktop', 'pareamento'];
+  var hiddenLabels = ['atualização', 'atualizacao', 'conexão', 'conexao', 'conectar ao desktop', 'pareamento'];
   function hideDesktopOnlyControls() {
     document.querySelectorAll('button, a, .settings-tab, .settings-card, .setting-row, section, article').forEach(function (node) {
       if (node.closest('.rb-commercial-card, .rb-account-dialog, #rb-web-mobile-card')) return;
