@@ -4,6 +4,8 @@ export interface Env {
   BACKUPS: R2Bucket;
   SYNC_COORDINATOR: DurableObjectNamespace;
   SESSION_SECRET: string;
+  TERMS_URL?: string;
+  PRIVACY_URL?: string;
 }
 
 type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
@@ -24,7 +26,7 @@ const body = async (request: Request) => await request.json().catch(() => ({})) 
 const sessionResponse = (token: string, context: { userId: string; tenantId: string; role: string }) => json({ token, user: context });
 async function tenantContext(request: Request, env: Env): Promise<TenantContext | null> {
   const token = bearer(request); if (!token) return null;
-  const row = await env.DB.prepare('SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?').bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>();
+  const row = await env.DB.prepare("SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='active' AND t.status='active'").bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>();
   return row ? { userId: row.user_id, tenantId: row.tenant_id, role: row.role, sessionId: row.session_id } : null;
 }
 const requireTenant = async (request: Request, env: Env) => { const context = await tenantContext(request, env); if (!context) throw new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: { 'content-type': 'application/json' } }); return context; };
@@ -62,14 +64,50 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/api/v1/me' && request.method === 'GET') { const context = await requireTenant(request, env); return json(context); }
     if (url.pathname === '/api/v1/account' && request.method === 'GET') {
       const context = await requireTenant(request, env);
-      const account = await env.DB.prepare('SELECT u.id,u.name,u.email,u.role,u.plan,u.plan_expires_at,u.status,u.created_at,p.phone,p.avatar_url,p.email_verified_at FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=? AND u.tenant_id=?').bind(context.userId, context.tenantId).first();
-      return json(account || {});
+      const account = await env.DB.prepare('SELECT u.id,u.tenant_id,u.name,u.email,u.role,u.plan,u.plan_expires_at,u.status,u.created_at,p.phone,p.avatar_url,p.email_verified_at,(SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.tenant_id=u.tenant_id AND d.revoked_at IS NULL) AS device_count FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=? AND u.tenant_id=?').bind(context.userId, context.tenantId).first<{ plan: string; plan_expires_at: string | null; status: string }>();
+      if (!account) return json({ error: 'Conta não encontrada.' }, 404);
+      const expired = account.plan !== 'VIP' && account.plan_expires_at && Date.parse(account.plan_expires_at) <= Date.now();
+      return json({ ...account, subscription_status: expired ? 'expired' : account.status });
+    }
+    if (url.pathname === '/api/v1/account/device' && request.method === 'POST') {
+      const context = await requireTenant(request, env); const input = await body(request);
+      const installationId = String(input.installationId || '');
+      if (!/^[a-f0-9-]{36}$/i.test(installationId)) return json({ error: 'Identificador de instalação inválido.' }, 400);
+      const deviceId = await tokenHash(context.userId + ':' + installationId);
+      const ua = request.headers.get('user-agent') || '';
+      const browser = /Edg/i.test(ua) ? 'Edge' : /Firefox/i.test(ua) ? 'Firefox' : /Chrome|CriOS/i.test(ua) ? 'Chrome' : /Safari/i.test(ua) ? 'Safari' : 'Navegador';
+      const platform = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iOS' : /Windows/i.test(ua) ? 'Windows' : /Macintosh/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : 'Web';
+      const now = new Date().toISOString();
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO devices (id,tenant_id,user_id,name,platform,app_version,last_seen_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at,app_version=excluded.app_version,revoked_at=NULL WHERE devices.user_id=excluded.user_id AND devices.tenant_id=excluded.tenant_id').bind(deviceId, context.tenantId, context.userId, browser + ' · ' + platform, platform, String(input.appVersion || '').slice(0, 30), now),
+        env.DB.prepare('UPDATE sessions SET device_id=? WHERE id=? AND user_id=? AND revoked_at IS NULL').bind(deviceId, context.sessionId, context.userId)
+      ]);
+      return json({ ok: true, deviceId });
+    }
+    if (url.pathname === '/api/v1/account/verification' && request.method === 'POST') {
+      const context = await requireTenant(request, env);
+      const profile = await env.DB.prepare('SELECT email_verified_at FROM user_profiles WHERE user_id=?').bind(context.userId).first<{ email_verified_at: string | null }>();
+      if (profile?.email_verified_at) return json({ ok: true, message: 'E-mail já verificado.' });
+      return json({ error: 'O envio de verificação por e-mail ainda não está configurado.' }, 503);
+    }
+    if (url.pathname === '/api/v1/account/checkout' && request.method === 'POST') {
+      await requireTenant(request, env);
+      return json({ error: 'Checkout ainda não configurado. Solicite a licença pelo atendimento RB Gestão.' }, 503);
+    }
+    if (url.pathname === '/api/v1/account/legal' && request.method === 'GET') {
+      await requireTenant(request, env);
+      const safeLink = (value?: string) => { try { const link = new URL(value || ''); return link.protocol === 'https:' ? link.href : null; } catch { return null; } };
+      const terms = safeLink(env.TERMS_URL), privacy = safeLink(env.PRIVACY_URL);
+      if (!terms && !privacy) return json({ error: 'Os links de termos e privacidade ainda não foram configurados.' }, 503);
+      return json({ terms, privacy });
     }
     if (url.pathname === '/api/v1/account/profile' && request.method === 'PUT') {
       const context = await requireTenant(request, env); const input = await body(request);
       const name = String(input.name || '').trim(); const phone = String(input.phone || '').trim(); const avatarUrl = String(input.avatarUrl || '').trim();
       if (name.length < 2 || name.length > 120) return json({ error: 'Informe um nome válido.' }, 400);
       if (avatarUrl.length > 500) return json({ error: 'Avatar inválido.' }, 400);
+      if (phone.length > 30) return json({ error: 'Telefone inválido.' }, 400);
+      if (avatarUrl) { try { if (new URL(avatarUrl).protocol !== 'https:') return json({ error: 'Use um endereço HTTPS para o avatar.' }, 400); } catch { return json({ error: 'Avatar inválido.' }, 400); } }
       const now = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare('UPDATE users SET name=? WHERE id=? AND tenant_id=?').bind(name, context.userId, context.tenantId),
@@ -98,14 +136,15 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     }
     if (url.pathname === '/api/v1/account/devices' && request.method === 'GET') {
       const context = await requireTenant(request, env); const devices = await env.DB.prepare('SELECT id,name,platform,app_version,last_seen_at,revoked_at FROM devices WHERE user_id=? AND tenant_id=? ORDER BY last_seen_at DESC').bind(context.userId, context.tenantId).all();
-      const sessions = await env.DB.prepare('SELECT id,device_id,expires_at,created_at,revoked_at FROM sessions WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC').bind(context.userId).all();
+      const sessions = await env.DB.prepare('SELECT id,device_id,expires_at,created_at,revoked_at FROM sessions WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY created_at DESC').bind(context.userId, new Date().toISOString()).all();
       return json({ devices: devices.results, sessions: sessions.results.map((s) => ({ ...s, current: s.id === context.sessionId })) });
     }
     if (url.pathname.startsWith('/api/v1/account/devices/') && request.method === 'POST') {
       const context = await requireTenant(request, env); const deviceId = url.pathname.split('/').pop() || ''; if (!deviceId) return json({ error: 'Dispositivo inválido.' }, 400);
       const input = await body(request); const action = String(input.action || 'revoke'); const now = new Date().toISOString();
+      if (action !== 'revoke') return json({ error: 'Ação de dispositivo inválida.' }, 400);
       const device = await env.DB.prepare('SELECT id FROM devices WHERE id=? AND user_id=? AND tenant_id=?').bind(deviceId, context.userId, context.tenantId).first(); if (!device) return json({ error: 'Dispositivo não encontrado.' }, 404);
-      if (action === 'restore') await env.DB.prepare('UPDATE devices SET revoked_at=NULL WHERE id=? AND user_id=? AND tenant_id=?').bind(deviceId, context.userId, context.tenantId).run(); else await env.DB.batch([env.DB.prepare('UPDATE devices SET revoked_at=? WHERE id=? AND user_id=? AND tenant_id=?').bind(now, deviceId, context.userId, context.tenantId), env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE device_id=? AND user_id=? AND revoked_at IS NULL').bind(now, deviceId, context.userId)]);
+      await env.DB.batch([env.DB.prepare('UPDATE devices SET revoked_at=? WHERE id=? AND user_id=? AND tenant_id=?').bind(now, deviceId, context.userId, context.tenantId), env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE device_id=? AND user_id=? AND revoked_at IS NULL').bind(now, deviceId, context.userId)]);
       return json({ ok: true });
     }
     if (url.pathname.startsWith('/api/v1/account/sessions/') && request.method === 'POST') {
@@ -116,8 +155,9 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/api/v1/records' && request.method === 'GET') { const context = await requireTenant(request, env); const kind = url.searchParams.get('kind'); const result = kind ? await env.DB.prepare('SELECT id,kind,payload_json,created_at,updated_at FROM financial_records WHERE tenant_id=? AND kind=? ORDER BY updated_at DESC').bind(context.tenantId, kind).all() : await env.DB.prepare('SELECT id,kind,payload_json,created_at,updated_at FROM financial_records WHERE tenant_id=? ORDER BY updated_at DESC').bind(context.tenantId).all(); return json({ records: result.results }); }
     if (url.pathname === '/api/v1/records' && request.method === 'POST') { const context = await requireTenant(request, env); const input = await body(request); const recordId = String(input.id || id()); const kind = String(input.kind || 'general'); const payload = JSON.stringify(input.payload ?? {}); const now = new Date().toISOString(); await env.DB.prepare('INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id').bind(recordId, context.tenantId, kind, payload, now, now).run(); return json({ ok: true, id: recordId, tenantId: context.tenantId }); }
     if (url.pathname === '/api/v1/import/desktop' && request.method === 'POST') {
-      const context = await requireTenant(request, env); const input = await body(request); const profileStore = (input.profileStore && typeof input.profileStore === 'object') ? input.profileStore : null;
+      const context = await requireTenant(request, env); const input = await body(request); const profileStore = (input.profileStore && typeof input.profileStore === 'object') ? input.profileStore as Record<string, unknown> : null;
       const format = String(input.format || ''); if (!profileStore || (format && !format.startsWith('rb-gestao-profiles-'))) return json({ error: 'Arquivo de base inválido. Exporte a base pelo aplicativo Windows.' }, 400);
+      if (!Array.isArray(profileStore.profiles) || !profileStore.sharedData || typeof profileStore.sharedData !== 'object') return json({ error: 'O arquivo deve conter os perfis e os dados compartilhados exportados pelo desktop.' }, 400);
       const serialized = JSON.stringify(profileStore); if (serialized.length > 900000) return json({ error: 'A base excede o limite permitido para importação.' }, 413);
       const now = new Date().toISOString(); const recordId = `${context.tenantId}:desktop-profile-store`;
       await env.DB.prepare('INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id').bind(recordId, context.tenantId, 'desktop_backup', serialized, now, now).run();

@@ -1,0 +1,28 @@
+/* Main account card inherits the unmodified desktop commercial-* rules.
+   Browser-only dialogs keep the desktop card layout intact. */
+.commercial-account-head [data-commercial="profile"] { cursor:pointer; }
+.commercial-account-head [data-commercial="profile"]:focus-visible { outline:2px solid var(--lime); outline-offset:6px; border-radius:4px; }
+.commercial-avatar img { width:100%; height:100%; object-fit:cover; border-radius:inherit; }
+.rb-account-dialog { width:min(660px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); padding:24px; color:var(--text); background:var(--panel); border:1px solid var(--line-strong); border-radius:22px; box-shadow:0 24px 80px #0009; }
+.rb-account-dialog::backdrop { background:rgba(0,0,0,.65); backdrop-filter:blur(5px); }
+.rb-account-dialog > header { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:20px; }
+.rb-account-dialog h2 { margin:0; font-size:22px; }
+.rb-account-dialog h3 { margin:22px 0 12px; }
+.rb-account-dialog p { margin:12px 0; color:var(--muted); line-height:1.5; }
+.rb-account-dialog a { color:var(--lime); }
+.rb-account-dialog hr { border:0; border-top:1px solid var(--line); margin:24px 0; }
+.rb-account-form { display:grid; gap:16px; margin-top:16px; }
+.rb-account-form label { display:grid; gap:7px; color:var(--muted); font-size:13px; }
+.rb-account-form input { width:100%; min-width:0; scroll-margin-block:20px; }
+.rb-account-form small { color:var(--muted); overflow-wrap:anywhere; }
+.rb-account-device { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px 0; border-bottom:1px solid var(--line); }
+.rb-account-device > div { min-width:0; display:grid; gap:6px; }
+.rb-account-device strong { overflow-wrap:anywhere; }
+.rb-account-device small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+@media(max-width:600px) {
+  .rb-account-dialog { padding:18px; }
+  .rb-account-dialog > header { align-items:flex-start; }
+  .rb-account-device { align-items:flex-start; flex-wrap:wrap; }
+  .rb-commercial-card .commercial-account-head { display:grid; grid-template-columns:44px minmax(0,1fr); align-items:center; gap:14px; }
+  .rb-commercial-card .commercial-plan { grid-column:2; margin:2px 0 0; justify-self:start; }
+}

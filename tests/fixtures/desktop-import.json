@@ -1,0 +1,12 @@
+{
+  "format": "rb-gestao-profiles-v1",
+  "schemaVersion": 2,
+  "profileStore": {
+    "schemaVersion": 2,
+    "activeProfileId": "profile-local-test",
+    "profiles": [
+      { "id": "profile-local-test", "name": "Importação local de teste", "role": "Administrador", "createdAt": "2026-10-07T12:00:00.000Z" }
+    ],
+    "sharedData": { "entries": [], "cards": [], "bankAccounts": [] }
+  }
+}
