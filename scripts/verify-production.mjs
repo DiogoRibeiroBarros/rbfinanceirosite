@@ -35,7 +35,7 @@ async function dynamic(path, expected, contentType) {
 
 const files = [
   ['/gestao', 'gestao.html'], ['/admin', 'index.html'], ['/app-clone/index.html', 'app-clone/index.html'],
-  ...['app.js', 'brand-theme.css', 'web-sync.js', 'web-pairing.js', 'mobile-client.js', 'web-adapter.js'].map(name => ['/app-clone/' + name, 'app-clone/' + name]),
+  ...['app.js', 'brand-theme.css', 'web-sync.js', 'web-pairing.js', 'mobile-client.js', 'web-adapter.js', 'services/storage-service.js'].map(name => ['/app-clone/' + name, 'app-clone/' + name]),
   ...['rb-licensing-logo.png', 'rb-symbol.png', 'rb-finance.ico', 'rb-brand.css', 'site.webmanifest'].map(name => ['/brand/' + name, 'brand/' + name])
 ];
 await Promise.all(files.map(([path, file]) => asset(path, file)));

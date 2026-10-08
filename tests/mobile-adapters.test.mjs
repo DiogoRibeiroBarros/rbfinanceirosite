@@ -22,6 +22,7 @@ function runtime() {
     setInterval(fn) { timers.push(fn); return timers.length; }, clearInterval() {},
     addEventListener(name, fn) { (events[name] ||= []).push(fn); },
     dispatchEvent(event) { incoming.push(event); (events[event.type] || []).forEach(fn => fn(event)); },
+    setTimeout, clearTimeout,
     CustomEvent: class { constructor(type, data) { this.type = type; this.detail = data?.detail; } },
     ReactNativeWebView: { postMessage(raw) { native.push(JSON.parse(raw)); } }
   };
@@ -102,6 +103,47 @@ test('ponte nativa mantém dados fora do disco WebView e respeita a versão real
   assert.equal(JSON.parse(r.root.localStorage.getItem(key)).profiles[0].name, 'Recebido');
   assert.equal(r.incoming.at(-1).type, 'rb-profile-store-updated');
   assert.equal(r.root.localStorage.values.has(key), false);
+});
+
+test('bootstrap sem tenant na URL carrega a base real; nunca cria nem envia base vazia', () => {
+  const r=runtime();r.root.location.search='';
+  // Reload the service exactly as /mobile does: before the authenticated bootstrap.
+  new Script(read('services/storage-service.js')).runInContext(r.context);
+  r.root.history.replaceState=(_a,_b,url)=>{r.root.location.search=new URL(url,'https://example.test').search;};
+  r.root.rbMobileCacheProtocol=2;
+  r.nodes['rb-mobile-state']={textContent:JSON.stringify({tenantId:'account-a',deviceId:'phone-a',version:7,profileStore:store('Dados reais')})};
+  new Script(read('mobile-client.js')).runInContext(r.context);
+  const storage=new r.root.RBStorageService(r.root.localStorage);
+  assert.equal(storage.load().profiles[0].name,'Dados reais');
+  assert.equal(r.root.localStorage.values.size,0,'Checkpoint nativo não grava dados financeiros no WebView.');
+  r.events.DOMContentLoaded.forEach(fn=>fn());
+  assert.equal(r.native[0].payload.version,7);
+  assert.equal(r.native[0].payload.profileStore.cloudTenantId,'account-a');
+  assert.equal(r.native[0].payload.profileStore.cloudDeviceId,'phone-a');
+  assert.equal(r.native.filter(x=>x.type==='profile-store-changed').length,0);
+});
+
+test('código só fica disponível depois da base ser confirmada na nuvem', async()=>{
+  const r=runtime();let failWrite=false;
+  r.root.fetch=async(_path,options)=>options.method==='PUT'?(failWrite?{ok:false,status:503,json:async()=>({message:'Offline'})}:{ok:true,json:async()=>({version:2})}):{ok:true,json:async()=>({tenantId:'account-a',version:1,profileStore:store('Servidor')})};
+  new Script(read('web-sync.js')).runInContext(r.context);await tick();r.scripts[0].onload();
+  assert.equal((await r.root.RBCloudSync.preparePairing()).tenantId,'account-a');
+  failWrite=true;new r.root.RBStorageService(r.root.localStorage).save(store('Pendente'));await tick();
+  await assert.rejects(r.root.RBCloudSync.preparePairing(),/ainda não foram salvos/);
+  assert.ok(r.root.localStorage.getItem('rb_gestao_financeira_profiles_v1_account-a_cloud_draft'));
+});
+
+test('base recuperada arquiva o rascunho vazio sem apagar nenhuma cópia local',async()=>{
+  const r=runtime(),key='rb_gestao_financeira_profiles_v1_account-a';
+  const blank=store('Rascunho vazio'),remote=store('Recuperado');remote.sharedData.entries=[{id:'original'}];
+  r.root.localStorage.setItem(key,JSON.stringify(blank));
+  r.root.localStorage.setItem(key+'_cloud_draft',JSON.stringify({operationId:'blank-operation-id',baseVersion:6,profileStore:blank}));
+  let writes=0;r.root.fetch=async(_path,options)=>{if(options.method==='PUT')writes++;return {ok:true,json:async()=>({tenantId:'account-a',version:7,profileStore:remote})};};
+  new Script(read('web-sync.js')).runInContext(r.context);await tick();r.scripts[0].onload();await tick();
+  assert.equal(JSON.parse(r.root.localStorage.getItem(key)).sharedData.entries[0].id,'original');
+  assert.equal(writes,0);assert.equal(r.root.localStorage.getItem(key+'_cloud_draft'),null);
+  assert.ok([...r.root.localStorage.values.keys()].some(k=>k.startsWith(key+'_cloud_draft_preserved_')));
+  assert.ok([...r.root.localStorage.values.keys()].some(k=>k.startsWith(key+'_pre_recovery_')));
 });
 
 test('scripts, inicialização tardia e painel de pareamento preservam os contratos', () => {

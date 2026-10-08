@@ -30,6 +30,14 @@ export function validStore(value: unknown): value is Record<string, unknown> {
   const store = value as Record<string, unknown> | null;
   return !!store && typeof store === 'object' && Array.isArray(store.profiles) && store.profiles.length > 0 && !!store.sharedData && typeof store.sharedData === 'object' && !Array.isArray(store.sharedData);
 }
+function financialCount(value: Record<string, unknown>): number {
+  const shared = value.sharedData as Record<string, unknown>;
+  const home = shared.homeExpenses as Record<string,unknown> | undefined;
+  return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce((total, key) => total + (Array.isArray(shared[key]) ? shared[key].length : 0), 0) + ['residents','bills','residentDebts'].reduce((total,key)=>total+(home && Array.isArray(home[key]) ? home[key].length : 0),0);
+}
+function revision(env: Env, tenantId: string, version?: number) {
+  return env.DB.prepare('INSERT OR IGNORE INTO tenant_profile_revisions (tenant_id,version,payload_json,saved_at,device_id) SELECT tenant_id,version,payload_json,updated_at,device_id FROM tenant_profile_stores WHERE tenant_id=? AND payload_json IS NOT NULL' + (version === undefined ? '' : ' AND version=?')).bind(...(version === undefined ? [tenantId] : [tenantId,version]));
+}
 async function readStore(env: Env, tenantId: string): Promise<Store> {
   let store = await env.DB.prepare('SELECT * FROM tenant_profile_stores WHERE tenant_id=?').bind(tenantId).first<Store>();
   if (!store) {
@@ -43,7 +51,9 @@ async function readStore(env: Env, tenantId: string): Promise<Store> {
 export async function importMobileStore(env: Env, tenantId: string, payload: unknown, legacy: D1PreparedStatement) {
   if (!validStore(payload)) fail('Base financeira inválida.');
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > 900000) fail('A base excede 900 KB. Nenhum dado foi importado.', 413);
-  await env.DB.batch([legacy, env.DB.prepare("INSERT INTO tenant_profile_stores (tenant_id,payload_json,version,updated_at,device_id) VALUES (?,?,1,?,'site') ON CONFLICT(tenant_id) DO UPDATE SET payload_json=excluded.payload_json,version=tenant_profile_stores.version+1,updated_at=excluded.updated_at,device_id='site',last_operation_id=NULL").bind(tenantId, JSON.stringify(payload), now())]);
+  const current = await readStore(env, tenantId);
+  if (current.payload_json && financialCount(JSON.parse(current.payload_json)) > 0 && financialCount(payload) === 0) fail('Uma base vazia não pode substituir seus dados. A base anterior foi preservada.', 409, 'data_protected');
+  await env.DB.batch([revision(env, tenantId), legacy, env.DB.prepare("INSERT INTO tenant_profile_stores (tenant_id,payload_json,version,updated_at,device_id) VALUES (?,?,1,?,'site') ON CONFLICT(tenant_id) DO UPDATE SET payload_json=excluded.payload_json,version=tenant_profile_stores.version+1,updated_at=excluded.updated_at,device_id='site',last_operation_id=NULL").bind(tenantId, JSON.stringify(payload), now())]);
 }
 async function writeStore(env: Env, tenantId: string, deviceId: string, operation: Record<string, unknown>) {
   const operationId = String(operation.operationId || '');
@@ -53,16 +63,18 @@ async function writeStore(env: Env, tenantId: string, deviceId: string, operatio
   delete snapshot.cloudTenantId; delete snapshot.cloudDeviceId;
   const payload = JSON.stringify(snapshot);
   if (new TextEncoder().encode(payload).byteLength > 900000) return { operationId, status: 'REJECTED', message: 'A base excede 900 KB.' };
-  await readStore(env, tenantId);
+  const before = await readStore(env, tenantId);
+  if (before.version === Number(operation.baseVersion) && before.payload_json && financialCount(JSON.parse(before.payload_json)) > 0 && financialCount(snapshot) === 0) return { operationId, status: 'CONFLICT', reason: 'data_protected', serverVersion: before.version, serverData: JSON.parse(before.payload_json), message: 'Uma base vazia não pode substituir seus dados. Reabra a base do servidor; os dados foram preservados.' };
   const version = Number(operation.baseVersion) + 1, timestamp = now();
   // Compare-and-swap + receipt + legacy mirror in a single D1 transaction.
   // Parallel writes cannot silently replace a newer snapshot; retries are idempotent.
   const results = await env.DB.batch([
+    revision(env, tenantId, Number(operation.baseVersion)),
     env.DB.prepare('UPDATE tenant_profile_stores SET payload_json=?,version=version+1,updated_at=?,device_id=?,last_operation_id=? WHERE tenant_id=? AND version=? AND NOT EXISTS (SELECT 1 FROM mobile_sync_receipts WHERE tenant_id=? AND operation_id=?)').bind(payload, timestamp, deviceId, operationId, tenantId, Number(operation.baseVersion), tenantId, operationId),
     env.DB.prepare('INSERT OR IGNORE INTO mobile_sync_receipts (tenant_id,operation_id,device_id,version) SELECT tenant_id,?,?,version FROM tenant_profile_stores WHERE tenant_id=? AND last_operation_id=? AND version=?').bind(operationId, deviceId, tenantId, operationId, version),
     env.DB.prepare("INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) SELECT tenant_id||':cloud-profile-store',tenant_id,'profile_store',payload_json,updated_at,updated_at FROM tenant_profile_stores WHERE tenant_id=? AND last_operation_id=? AND version=? ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id").bind(tenantId, operationId, version)
   ]);
-  if (results[0].meta.changes) return { operationId, status: 'SUCCESS', version, sequence: version };
+  if (results[1].meta.changes) return { operationId, status: 'SUCCESS', version, sequence: version };
   const receipt = await env.DB.prepare('SELECT version FROM mobile_sync_receipts WHERE tenant_id=? AND operation_id=?').bind(tenantId, operationId).first<{ version: number }>();
   if (receipt) return { operationId, status: 'ALREADY_PROCESSED', version: receipt.version };
   const current = await readStore(env, tenantId);
@@ -78,7 +90,7 @@ async function status(env: Env, context: Context, origin: string) {
   const code = await env.DB.prepare('SELECT code,expires_at FROM mobile_pairing_codes WHERE user_id=? AND tenant_id=? AND expires_at>?').bind(context.userId, context.tenantId, timestamp).first<{ code: string; expires_at: string }>();
   const pending = await env.DB.prepare("SELECT id,name,created_at,expires_at FROM mobile_pairing_requests WHERE user_id=? AND tenant_id=? AND status='pending' AND expires_at>? ORDER BY created_at").bind(context.userId, context.tenantId, timestamp).all();
   const devices = await env.DB.prepare("SELECT d.id,d.name,d.last_seen_at,c.status,c.expires_at FROM devices d JOIN mobile_credentials c ON c.device_id=d.id WHERE d.user_id=? AND d.tenant_id=? AND d.revoked_at IS NULL AND c.expires_at>? ORDER BY d.last_seen_at DESC").bind(context.userId, context.tenantId, timestamp).all();
-  return { ok: true, publicUrl: origin, pairingCode: code?.code || null, codeExpiresAt: code?.expires_at || null, approvalRequired: true, pendingRequests: pending.results, devices: devices.results };
+  return { ok: true, tenantId: context.tenantId, publicUrl: origin, pairingCode: code?.code || null, codeExpiresAt: code?.expires_at || null, approvalRequired: true, pendingRequests: pending.results, devices: devices.results };
 }
 async function authenticatedDevice(request: Request, env: Env): Promise<Device> {
   let token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
@@ -116,7 +128,7 @@ export async function mobileRoutes(request: Request, env: Env, requireOwner: (re
         const code = String(number % 1000000).padStart(6, '0');
         const previous = await env.DB.prepare('SELECT code FROM mobile_pairing_codes WHERE user_id=?').bind(context.userId).first<{ code: string }>();
         if (code === previous?.code) continue;
-        try { await env.DB.prepare('INSERT INTO mobile_pairing_codes (user_id,tenant_id,code,expires_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET code=excluded.code,expires_at=excluded.expires_at').bind(context.userId, context.tenantId, code, new Date(Date.now() + 15 * 60000).toISOString()).run(); return json(await status(env, context, url.origin)); } catch (error) { if (!String(error).includes('UNIQUE')) throw error; }
+        try { await env.DB.prepare('INSERT INTO mobile_pairing_codes (user_id,tenant_id,code,expires_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET tenant_id=excluded.tenant_id,code=excluded.code,expires_at=excluded.expires_at').bind(context.userId, context.tenantId, code, new Date(Date.now() + 15 * 60000).toISOString()).run(); return json(await status(env, context, url.origin)); } catch (error) { if (!String(error).includes('UNIQUE')) throw error; }
       }
       fail('Não foi possível gerar o código. Tente novamente.', 503);
     }
@@ -149,14 +161,14 @@ export async function mobileRoutes(request: Request, env: Env, requireOwner: (re
     const name = String(data.name || 'Meu celular').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) || 'Meu celular';
     const result = await env.DB.prepare("INSERT INTO mobile_pairing_requests (id,secret_hash,tenant_id,user_id,name,status,device_id,created_at,expires_at) SELECT ?,?,?,?,?,'pending',?,?,? WHERE (SELECT COUNT(*) FROM mobile_pairing_requests WHERE tenant_id=? AND user_id=? AND status IN ('pending','approved') AND expires_at>?)<5").bind(requestId, await hash(secret), owner.tenant_id, owner.user_id, name, 'mobile-' + requestId, timestamp, new Date(Date.now() + 5 * 60000).toISOString(), owner.tenant_id, owner.user_id, timestamp).run();
     if (!result.meta.changes) fail('Já existem solicitações aguardando. Confirme no site.', 429);
-    return json({ ok: true, status: 'pending', requestId, requestSecret: secret, expiresIn: 300, installationId }, 202);
+    return json({ ok: true, status: 'pending', requestId, requestSecret: secret, expiresIn: 300, installationId, tenantId: owner.tenant_id }, 202);
   }
   if (path === '/v2/mobile/pair/complete' && request.method === 'POST') {
     const data = await input(request), requestId = String(data.requestId || ''), secret = String(data.requestSecret || '');
     const row = await env.DB.prepare("SELECT r.* FROM mobile_pairing_requests r JOIN users u ON u.id=r.user_id AND u.tenant_id=r.tenant_id JOIN tenants t ON t.id=r.tenant_id WHERE r.id=? AND r.secret_hash=? AND r.expires_at>? AND u.status='active' AND t.status='active'").bind(requestId, await hash(secret), now()).first<Pending>();
     if (!row) fail('Solicitação expirada ou inválida. Inicie novamente.', 401, 'invalid_request');
     if (row.status === 'denied') fail('A solicitação não foi aprovada no site.', 403, 'denied');
-    if (row.status === 'pending') return json({ ok: true, status: 'pending', installationId }, 202);
+    if (row.status === 'pending') return json({ ok: true, status: 'pending', installationId, tenantId: row.tenant_id }, 202);
     const token = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('rb-mobile-v2:' + requestId + ':' + secret))))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
     await env.DB.batch([
       env.DB.prepare("INSERT OR IGNORE INTO devices (id,tenant_id,user_id,name,platform,app_version,last_seen_at) SELECT device_id,tenant_id,user_id,name,'Android','protocol-v2',? FROM mobile_pairing_requests WHERE id=? AND status='approved'").bind(now(), requestId),
@@ -164,30 +176,31 @@ export async function mobileRoutes(request: Request, env: Env, requireOwner: (re
       env.DB.prepare("UPDATE mobile_pairing_requests SET status='paired' WHERE id=? AND status='approved' AND EXISTS (SELECT 1 FROM mobile_credentials WHERE device_id=mobile_pairing_requests.device_id)").bind(requestId)
     ]);
     const device = await authenticatedDevice(new Request(request.url, { headers: { authorization: 'Bearer ' + token } }), env);
-    return json({ ok: true, status: 'paired', token, deviceId: device.deviceId, expiresIn: deviceLifetime, installationId });
+    return json({ ok: true, status: 'paired', token, deviceId: device.deviceId, expiresIn: deviceLifetime, installationId, tenantId: device.tenantId });
   }
   if (path === '/v2/mobile/bootstrap' && request.method === 'GET') return new Response('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Conectando ao RB Gestão</title><script defer src="/v2/mobile/bootstrap.js"></script><body><p>Conectando ao RB Gestão…</p></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" } });
-  if (path === '/v2/mobile/bootstrap.js' && request.method === 'GET') return new Response("window.rbStartMobileSession=async function(token){try{var r=await fetch('/v2/mobile/session',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:'{}'});if(!r.ok)throw new Error('session_'+r.status);location.replace('/mobile');}catch(e){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:'session-error',reason:String(e.message)}));}};", { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
+  if (path === '/v2/mobile/bootstrap.js' && request.method === 'GET') return new Response("window.rbStartMobileSession=async function(token,expected){try{var r=await fetch('/v2/mobile/session',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(expected||{})});if(!r.ok)throw new Error('session_'+r.status);location.replace('/mobile');}catch(e){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:'session-error',reason:String(e.message)}));}};", { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } });
   if (path === '/v2/mobile/session' && request.method === 'POST') {
-    await input(request); await authenticatedDevice(request, env);
+    const expected = await input(request), device = await authenticatedDevice(request, env);
+    if ((expected.tenantId && expected.tenantId !== device.tenantId) || (expected.deviceId && expected.deviceId !== device.deviceId)) fail('A sessão não corresponde à base aprovada.', 409, 'tenant_mismatch');
     const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
     if (!token) fail('Credencial nativa obrigatória.', 401);
     const secure = url.protocol === 'https:' ? '; Secure' : '';
     return json({ ok: true, next: '/mobile' }, 200, { 'set-cookie': `rb_mobile_device=${token}; Path=/; HttpOnly${secure}; SameSite=Lax; Max-Age=${deviceLifetime}` });
   }
-  if (path === '/v2/mobile/heartbeat' && request.method === 'GET') { const device = await authenticatedDevice(request, env); return json({ ok: true, ready: true, installationId, deviceId: device.deviceId }); }
+  if (path === '/v2/mobile/heartbeat' && request.method === 'GET') { const device = await authenticatedDevice(request, env); return json({ ok: true, ready: true, installationId, deviceId: device.deviceId, tenantId: device.tenantId }); }
   if (path === '/v2/sync/pull' && request.method === 'GET') {
     const device = await authenticatedDevice(request, env), store = await readStore(env, device.tenantId);
     const cursor = Number(url.searchParams.get('cursor') || 0); if (!Number.isSafeInteger(cursor) || cursor < 0) fail('Cursor inválido.');
     const changes = store.payload_json && store.version !== cursor ? [{ sequence: store.version, entityType: 'profile_store', entityId: 'shared', operation: 'UPDATE', payload: JSON.parse(store.payload_json), version: store.version, updatedAt: store.updated_at, deletedAt: null, deviceId: store.device_id }] : [];
-    return json({ ok: true, changes, nextCursor: store.version, hasMore: false });
+    return json({ ok: true, tenantId: device.tenantId, deviceId: device.deviceId, changes, nextCursor: store.version, hasMore: false });
   }
   if (path === '/v2/sync/push' && request.method === 'POST') {
     const device = await authenticatedDevice(request, env), data = await input(request, 4000000);
     if (data.deviceId !== device.deviceId) fail('Dispositivo inválido.', 403, 'device_mismatch');
     if (!Array.isArray(data.operations) || data.operations.length > 50) fail('Envie até 50 operações.');
     const results = []; for (const operation of data.operations) results.push(await writeStore(env, device.tenantId, device.deviceId, operation && typeof operation === 'object' ? operation : {}));
-    return json({ ok: true, results });
+    return json({ ok: true, tenantId: device.tenantId, deviceId: device.deviceId, results });
   }
   if (path === '/mobile' && request.method === 'GET') {
     const device = await authenticatedDevice(request, env), store = await readStore(env, device.tenantId);

@@ -35,7 +35,7 @@
       try {
         if (action === 'copy-code' || action === 'copy-link') { await navigator.clipboard.writeText(action === 'copy-code' ? state.pairingCode : state.publicUrl); message('Copiado.'); return; }
         if (action === 'refresh') { await refresh(); message('Lista atualizada.'); return; }
-        if (action === 'code') state = await request('/code', {});
+        if (action === 'code') { if(!root.RBCloudSync)throw new Error('Aguarde o carregamento da base.');await root.RBCloudSync.preparePairing();state = await request('/code', {}); }
         else if (action === 'approve' || action === 'deny') state = await request('/requests/' + encodeURIComponent(button.dataset.id), { approved: action === 'approve' });
         else { if (!confirm('Deseja ' + (action === 'active' ? 'reativar' : action === 'blocked' ? 'bloquear' : 'inativar') + ' o acesso deste aparelho?')) return; state = await request('/devices/' + encodeURIComponent(button.dataset.id), { status: action }); }
         render(); message(action === 'approve' ? 'Aprovado. O APK concluirá a conexão automaticamente.' : 'Operação concluída.');

@@ -4,7 +4,8 @@
   var tenant = new URLSearchParams(location.search).get('tenant') || 'local';
   root.RBTenantStorage = true;
   var key = 'rb_gestao_financeira_profiles_v1_' + tenant.replace(/[^a-zA-Z0-9_-]/g, '');
-  var draftKey = key + '_cloud_draft', version = 0, pending = null, busy = false, conflict = false, timer = null, stopped = false;
+  var draftKey = key + '_cloud_draft', version = 0, pending = null, busy = false, conflict = false, timer = null, stopped = false, recovered = false;
+  function financialCount(store){var shared=store?.sharedData||{},home=shared.homeExpenses||{};return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce(function(total,key){return total+(Array.isArray(shared[key])?shared[key].length:0);},0)+['residents','bills','residentDebts'].reduce(function(total,key){return total+(Array.isArray(home[key])?home[key].length:0);},0);}
   var save = root.RBStorageService.prototype.save;
   function api(data) {
     return fetch('/api/v1/mobile-access/store?tenantId=' + encodeURIComponent(tenant), { method: data ? 'PUT' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (localStorage.getItem('rb_gestao_auth_token') || '') }, body: data ? JSON.stringify(Object.assign({}, data, { tenantId: tenant })) : undefined, signal: AbortSignal.timeout(12000) }).then(async function (response) {
@@ -64,6 +65,14 @@
     try { pending = JSON.parse(localStorage.getItem(draftKey) || 'null'); } catch { /* Keep any unreadable draft untouched. */ }
     try {
       var data = await api(); version = Number(data.version || 0);
+      if(pending && financialCount(pending.profileStore)===0 && data.profileStore && financialCount(data.profileStore)>0){
+        // Archive first. Only the empty auto-created draft is retired; meaningful
+        // local edits still require an explicit conflict decision from the user.
+        localStorage.setItem(draftKey+'_preserved_'+Date.now(),JSON.stringify(pending));
+        localStorage.setItem(key+'_pre_recovery_'+Date.now(),localStorage.getItem(key)||'');
+        localStorage.setItem(key,JSON.stringify(data.profileStore));
+        localStorage.removeItem(draftKey);pending=null;recovered=true;
+      }
       // Retry the original operation ID before declaring a conflict. The prior
       // request may have succeeded even if the browser never received its reply.
       if (!pending && data.profileStore) localStorage.setItem(key, JSON.stringify(data.profileStore));
@@ -73,12 +82,24 @@
     }
     var script = document.createElement('script'); script.src = 'app.js';
     script.onload = function () {
+      if(recovered)note('A base do servidor foi recuperada. A cópia local anterior ficou preservada neste navegador.',false);
       if (conflict) note('Há alterações locais pendentes e uma versão diferente no servidor. A cópia local foi preservada.', true);
       void flush(); timer = setInterval(poll, 5000);
     };
     script.onerror = function () { note('Não foi possível carregar o aplicativo. Recarregue a página.', false); };
     document.body.appendChild(script);
   }
+  root.RBCloudSync = { preparePairing: async function () {
+    // Never generate a code while the visible base is still an unsaved draft.
+    for(var i=0;busy&&i<240;i++)await new Promise(function(resolve){setTimeout(resolve,50);});
+    if(busy||conflict)throw new Error('A base precisa ser sincronizada antes de gerar o código. Reabra a base do servidor se houver conflito.');
+    await flush();
+    for(var j=0;busy&&j<240;j++)await new Promise(function(resolve){setTimeout(resolve,50);});
+    if(busy||pending||conflict)throw new Error('Os dados ainda não foram salvos no site. Aguarde a sincronização antes de gerar o código.');
+    var current=await api();
+    if(current.tenantId!==tenant||!current.profileStore)throw new Error('Não foi possível confirmar a base desta conta.');
+    return {tenantId:tenant,version:current.version};
+  }};
   root.addEventListener('focus', poll);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) void poll(); });
   root.addEventListener('beforeunload', function () { stopped = true; clearInterval(timer); });

@@ -10,7 +10,7 @@ const base = process.env.RB_ACCOUNT_TEST_URL;
 if (base && !['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) throw new Error('Testes de pareamento só podem escrever no Worker local.');
 const headers = { 'content-type': 'application/json', 'X-RB-Mobile-Client': '2', 'cf-connecting-ip': '2001:db8:' + randomUUID().replaceAll('-', '').slice(0, 12) };
 function localSql(sql) {
-  execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'rbfinanceiro-prod', '--local', '--command', sql], { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'pipe' });
+  return JSON.parse(execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'rbfinanceiro-prod', '--local', '--command', sql, '--json'], { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'pipe' }).toString());
 }
 async function api(path, token, data, method, extra = {}) {
   const response = await fetch(base + path, { method: method || (data === undefined ? 'GET' : 'POST'), headers: { ...headers, ...(token ? { authorization: 'Bearer ' + token } : {}), ...extra }, body: data === undefined ? undefined : JSON.stringify(data) });
@@ -35,11 +35,13 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     assert.match(code, /^\d{6}$/);
     assert.equal(first.data.publicUrl, base);
     assert.equal(first.data.approvalRequired, true);
+    assert.equal(first.data.tenantId,a.user.tenantId);
     assert.equal((await api('/api/v1/mobile-access', b.token)).data.pairingCode, null);
     assert.equal((await api('/api/v1/mobile-access?tenantId=' + a.user.tenantId, b.token)).status, 409, 'Outra aba não pode operar com a conta trocada.');
     assert.equal((await api('/v2/mobile/pair/request', null, { code: 'invalid', name: 'Celular' })).status, 401);
     pending = (await api('/v2/mobile/pair/request', null, { code, name: 'S24 teste' })).data;
     assert.equal(pending.installationId, identity.installationId);
+    assert.equal(pending.tenantId,a.user.tenantId);
     assert.match(pending.requestSecret, /^[A-Za-z0-9_-]{43}$/);
     assert.equal(pending.expiresIn, 300);
     assert.equal((await api('/api/v1/mobile-access', a.token)).data.pendingRequests[0].name, 'S24 teste');
@@ -59,6 +61,9 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     paired = completed[0].data;
     assert.equal(completed[0].status, 200); assert.equal(paired.status, 'paired');
     assert.equal(paired.installationId, identity.installationId);
+    assert.equal(paired.tenantId,a.user.tenantId);
+    const overridden=await api('/v2/mobile/pair/complete',null,{...pending,tenantId:b.user.tenantId});
+    assert.equal(overridden.data.tenantId,a.user.tenantId,'Pedido continua na base que gerou o código.');
     assert.match(paired.token, /^[A-Za-z0-9_-]{43}$/);
     assert.equal(completed[1].data.token, paired.token);
     assert.equal(completed[1].data.deviceId, paired.deviceId);
@@ -70,6 +75,7 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
   await t.test('sessão HttpOnly abre a interface financeira completa, não o login', async () => {
     const session = await api('/v2/mobile/session', paired.token, {}, undefined, { origin: base });
     assert.equal(session.status, 200);
+    assert.equal((await api('/v2/mobile/session',paired.token,{tenantId:b.user.tenantId,deviceId:paired.deviceId})).status,409);
     assert.match(session.headers.get('set-cookie'), /HttpOnly/);
     cookie = session.headers.get('set-cookie').split(';')[0];
     const page = await api('/mobile', null, undefined, undefined, { cookie });
@@ -88,6 +94,8 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     const pulled = await api('/v2/sync/pull?cursor=0&tenantId=' + b.user.tenantId, paired.token);
     assert.equal(pulled.data.changes.length, 1); assert.equal(pulled.data.changes[0].payload.profiles[0].name, 'Dados A');
     assert.equal(pulled.data.changes[0].version, 1);
+    assert.equal(pulled.data.tenantId,a.user.tenantId);
+    assert.equal(pulled.data.deviceId,paired.deviceId);
     const nativeHtml = (await api('/mobile', null, undefined, undefined, { cookie })).data;
     assert.doesNotMatch(nativeHtml, /<script id="injected-script"/);
     assert.match(nativeHtml, /\\u003c\/script>/);
@@ -145,6 +153,18 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     assert.equal(core.cardSummary(received, '2026-03').openTotal, 0);
     assert.equal(core.cardSummary(received, '2026-04').openTotal, 366.66);
     assert.equal((await api('/api/v1/mobile-access/store', b.token)).data.profileStore.profiles[0].name, 'Dados secretos B');
+  });
+  await t.test('base vazia nunca substitui dados existentes e cada versão tem cópia isolada',async()=>{
+    const before=(await api('/api/v1/mobile-access/store',a.token)).data;
+    const empty={profiles:[{id:'blank',name:'Vazio'}],sharedData:{entries:[],cards:[],bankAccounts:[]}};
+    const result=await api('/v2/sync/push',paired.token,{deviceId:paired.deviceId,operations:[operation(empty,before.version)]});
+    assert.equal(result.data.results[0].status,'CONFLICT');assert.equal(result.data.results[0].reason,'data_protected');
+    assert.equal((await api('/api/v1/import/desktop',a.token,{format:'rb-gestao-profiles-v1',profileStore:empty})).status,409);
+    assert.equal((await api('/api/v1/mobile-access/store',a.token)).data.version,before.version);
+    const revisions=localSql(`SELECT version,payload_json FROM tenant_profile_revisions WHERE tenant_id='${a.user.tenantId}' ORDER BY version`)[0].results;
+    assert.ok(revisions.length>=4);
+    assert.equal(JSON.parse(revisions.find(r=>r.version===1).payload_json).profiles[0].name,'Dados A');
+    assert.ok(revisions.every(r=>!r.payload_json.includes('Dados secretos B')));
   });
   await t.test('negação, troca de código e bloqueio funcionam sem misturar contas', async () => {
     denied = (await api('/v2/mobile/pair/request', null, { code, name: 'Não autorizado' })).data;
