@@ -79,6 +79,6 @@ test('admin cadastra cliente persistente e o cliente autentica no próprio tenan
     const removed = await api(`/api/v1/admin/clients/${customer.id}`, admin.token, undefined, 'DELETE');
     assert.equal(removed.status, 200);
     assert.equal((await api('/api/v1/auth/login', null, { email: customerEmail, password: changedPassword })).status, 401);
-    assert.equal(localSql(`SELECT COUNT(*) AS count FROM users WHERE id='${customer.id}'`)[0].results[0].count, 0);
+    assert.equal(localSql(`SELECT status FROM users WHERE id='${customer.id}'`)[0].results[0].status, 'deleted');
   });
 });

@@ -127,9 +127,9 @@
     }
     if (action === 'delete-client') {
       const client = state.clients.find((item) => item.id === button.dataset.id); if (!client) return;
-      if (!window.confirm(`Excluir permanentemente a conta de ${client.name} (${client.email})? Todos os dados financeiros e dispositivos dessa conta serão removidos.`)) return;
+      if (!window.confirm(`Remover o acesso de ${client.name} (${client.email})? A conta sairá da lista e os dispositivos serão revogados, mas os dados financeiros serão preservados.`)) return;
       button.disabled = true;
-      try { await api(`/api/v1/admin/clients/${encodeURIComponent(client.id)}`, { method: 'DELETE' }); await refreshAdminData(); render(); toast('Usuário excluído permanentemente.'); } catch (error) { button.disabled = false; toast(error.message, true); }
+      try { await api(`/api/v1/admin/clients/${encodeURIComponent(client.id)}`, { method: 'DELETE' }); await refreshAdminData(); render(); toast('Acesso do usuário removido; dados preservados.'); } catch (error) { button.disabled = false; toast(error.message, true); }
       return;
     }
     if (action === 'refresh') { button.disabled = true; try { await refreshAdminData(); render(); toast('Dados atualizados.'); } catch (error) { button.disabled = false; toast(error.message, true); } }

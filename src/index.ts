@@ -188,7 +188,7 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       await requireAdmin(request, env);
       const clients = await env.DB.prepare(`SELECT u.id,u.tenant_id AS tenantId,u.name,u.email,u.role,u.plan,u.plan_expires_at AS planExpiresAt,u.status,u.created_at AS createdAt,
         (SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.tenant_id=u.tenant_id AND d.revoked_at IS NULL) AS devices
-        FROM users u ORDER BY u.created_at DESC`).all();
+        FROM users u WHERE u.status <> 'deleted' ORDER BY u.created_at DESC`).all();
       return json({ clients: clients.results });
     }
     if (url.pathname === '/api/v1/admin/clients' && request.method === 'POST') {
@@ -218,21 +218,14 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const now = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'admin.client.deleted', JSON.stringify({ targetUserId: target.id, targetTenantId: target.tenant_id, email: target.email }), now),
-        env.DB.prepare('DELETE FROM mobile_credentials WHERE device_id IN (SELECT id FROM devices WHERE user_id=? AND tenant_id=?)').bind(target.id, target.tenant_id),
+        env.DB.prepare('UPDATE users SET status=? WHERE id=? AND tenant_id=?').bind('deleted', target.id, target.tenant_id),
+        env.DB.prepare('UPDATE tenants SET status=? WHERE id=?').bind('deleted', target.tenant_id),
+        env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now, target.id),
+        env.DB.prepare('UPDATE devices SET revoked_at=? WHERE user_id=? AND tenant_id=? AND revoked_at IS NULL').bind(now, target.id, target.tenant_id),
         env.DB.prepare('DELETE FROM mobile_pairing_codes WHERE user_id=? AND tenant_id=?').bind(target.id, target.tenant_id),
-        env.DB.prepare('DELETE FROM mobile_pairing_requests WHERE user_id=? AND tenant_id=?').bind(target.id, target.tenant_id),
-        env.DB.prepare('DELETE FROM mobile_sync_receipts WHERE tenant_id=?').bind(target.tenant_id),
-        env.DB.prepare('DELETE FROM tenant_profile_revisions WHERE tenant_id=?').bind(target.tenant_id),
-        env.DB.prepare('DELETE FROM tenant_profile_stores WHERE tenant_id=?').bind(target.tenant_id),
-        env.DB.prepare('DELETE FROM financial_records WHERE tenant_id=?').bind(target.tenant_id),
-        env.DB.prepare('DELETE FROM subscription_payments WHERE tenant_id=?').bind(target.tenant_id),
-        env.DB.prepare('DELETE FROM user_profiles WHERE user_id=?').bind(target.id),
-        env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(target.id),
-        env.DB.prepare('DELETE FROM devices WHERE user_id=? AND tenant_id=?').bind(target.id, target.tenant_id),
-        env.DB.prepare('DELETE FROM users WHERE id=? AND tenant_id=?').bind(target.id, target.tenant_id),
-        env.DB.prepare('DELETE FROM tenants WHERE id=?').bind(target.tenant_id)
+        env.DB.prepare('UPDATE mobile_pairing_requests SET status=? WHERE user_id=? AND tenant_id=? AND status=?').bind('denied', target.id, target.tenant_id, 'pending')
       ]);
-      return json({ ok: true, deletedUserId: target.id });
+      return json({ ok: true, deletedUserId: target.id, preserved: true });
     }
     if (url.pathname.startsWith('/api/v1/admin/clients/') && request.method === 'PUT') {
       const context = await requireAdmin(request, env); const userId = decodeURIComponent(url.pathname.slice('/api/v1/admin/clients/'.length)); const input = await body(request);
@@ -263,7 +256,7 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/api/v1/admin/devices' && request.method === 'GET') {
       await requireAdmin(request, env);
       const devices = await env.DB.prepare(`SELECT d.id,d.name,d.platform,d.app_version AS appVersion,d.last_seen_at AS lastSeenAt,d.revoked_at AS revokedAt,u.name AS clientName,u.email AS clientEmail
-        FROM devices d JOIN users u ON u.id=d.user_id ORDER BY d.last_seen_at DESC`).all();
+        FROM devices d JOIN users u ON u.id=d.user_id AND u.status <> 'deleted' ORDER BY d.last_seen_at DESC`).all();
       return json({ devices: devices.results });
     }
     if (url.pathname === '/api/v1/admin/overview' && request.method === 'GET') { await requireAdmin(request, env); const clients = await env.DB.prepare('SELECT COUNT(*) AS value FROM users').first<{ value: number }>(); const devices = await env.DB.prepare('SELECT COUNT(*) AS value FROM devices WHERE revoked_at IS NULL').first<{ value: number }>(); return json({ clients: Number(clients?.value || 0), devices: Number(devices?.value || 0) }); }
