@@ -56,6 +56,13 @@ test('a camada visual tem os dois temas e preserva ações da conta', () => {
   }
 });
 
+test('backup manual oferece download local sem depender do Windows', () => {
+  const app = read('public/app-clone/app.js');
+  assert.match(app, /data-action="save-local-backup"/);
+  assert.match(app, /action === 'export-backup' \|\| action === 'save-local-backup'/);
+  assert.match(app, /a\.download = 'rb-gestao-financeira-perfis-backup-/);
+});
+
 test('os scripts das páginas continuam sintaticamente válidos', () => {
   for (const path of pages) {
     for (const [, attrs, code] of read(path).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
