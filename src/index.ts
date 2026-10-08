@@ -23,6 +23,29 @@ async function tenantContext(request: Request, env: Env): Promise<TenantContext 
   return row ? { userId: row.user_id, tenantId: row.tenant_id, role: row.role, sessionId: row.session_id } : null;
 }
 const requireTenant = async (request: Request, env: Env) => { const context = await tenantContext(request, env); if (!context) throw new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: { 'content-type': 'application/json' } }); return context; };
+const requireAdmin = async (request: Request, env: Env) => {
+  const context = await requireTenant(request, env);
+  if (context.role !== 'admin') throw new Response(JSON.stringify({ error: 'Acesso administrativo necessário.' }), { status: 403, headers: { 'content-type': 'application/json' } });
+  return context;
+};
+
+const adminPlan = (value: unknown) => {
+  const plan = String(value || 'FREE').trim().toUpperCase();
+  return ['FREE', 'PRO', 'BUSINESS', 'VIP'].includes(plan) ? plan : null;
+};
+const adminStatus = (value: unknown) => {
+  const status = String(value || 'active').trim().toLowerCase();
+  if (['active', 'ativo'].includes(status)) return 'active';
+  if (['blocked', 'bloqueado'].includes(status)) return 'blocked';
+  return null;
+};
+const adminExpiry = (value: unknown, plan: string) => {
+  if (plan === 'VIP') return { value: null as string | null };
+  const raw = String(value || '').trim();
+  if (!raw) return { value: plan === 'PRO' || plan === 'BUSINESS' ? new Date(Date.now() + 30 * 86400000).toISOString() : null as string | null };
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? { value: new Date(parsed).toISOString() } : { error: 'Data de vencimento inválida.' };
+};
 
 export class TenantSyncCoordinator {
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
@@ -161,7 +184,64 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const shared = importedStore.sharedData && typeof importedStore.sharedData === 'object' ? importedStore.sharedData as Record<string, unknown> : {};
       return json({ ok: true, tenantId: context.tenantId, recordId, importedCollections: Object.keys(shared).length, importedAt: now });
     }
-    if (url.pathname === '/api/v1/admin/overview' && request.method === 'GET') { const context = await requireTenant(request, env); if (!['owner', 'admin'].includes(context.role)) return json({ error: 'Acesso administrativo necessário.' }, 403); const clients = await env.DB.prepare('SELECT COUNT(*) AS value FROM users').first<{ value: number }>(); const devices = await env.DB.prepare('SELECT COUNT(*) AS value FROM devices WHERE revoked_at IS NULL').first<{ value: number }>(); return json({ clients: Number(clients?.value || 0), devices: Number(devices?.value || 0) }); }
+    if (url.pathname === '/api/v1/admin/clients' && request.method === 'GET') {
+      await requireAdmin(request, env);
+      const clients = await env.DB.prepare(`SELECT u.id,u.tenant_id AS tenantId,u.name,u.email,u.role,u.plan,u.plan_expires_at AS planExpiresAt,u.status,u.created_at AS createdAt,
+        (SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.tenant_id=u.tenant_id AND d.revoked_at IS NULL) AS devices
+        FROM users u ORDER BY u.created_at DESC`).all();
+      return json({ clients: clients.results });
+    }
+    if (url.pathname === '/api/v1/admin/clients' && request.method === 'POST') {
+      const context = await requireAdmin(request, env); const input = await body(request);
+      const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
+      const plan = adminPlan(input.plan); const status = adminStatus(input.status); const expiry = plan ? adminExpiry(input.planExpiresAt, plan) : null;
+      if (name.length < 2 || name.length > 120 || !email.includes('@') || email.length > 254 || password.length < 8 || password.length > 128) return json({ error: 'Nome, e-mail e senha de pelo menos 8 caracteres são obrigatórios.' }, 400);
+      if (!plan) return json({ error: 'Plano inválido.' }, 400);
+      if (!status) return json({ error: 'Status inválido.' }, 400);
+      if (expiry?.error) return json({ error: expiry.error }, 400);
+      const existing = await env.DB.prepare('SELECT id FROM users WHERE lower(email)=lower(?)').bind(email).first();
+      if (existing) return json({ error: 'Este e-mail já está cadastrado.' }, 409);
+      const now = new Date().toISOString(); const tenantId = id(); const userId = id();
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO tenants (id,name,status,created_at) VALUES (?,?,?,?)').bind(tenantId, `Conta de ${name}`, 'active', now),
+        env.DB.prepare('INSERT INTO users (id,tenant_id,name,email,password_hash,role,status,created_at,plan,plan_expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(userId, tenantId, name, email, await passwordHash(password), 'owner', status, now, plan, expiry?.value ?? null),
+        env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'admin.client.created', JSON.stringify({ targetUserId: userId, targetTenantId: tenantId, email, plan, status }), now)
+      ]);
+      return json({ ok: true, client: { id: userId, tenantId, name, email, role: 'owner', plan, planExpiresAt: expiry?.value ?? null, status, createdAt: now, devices: 0 } }, 201);
+    }
+    if (url.pathname.startsWith('/api/v1/admin/clients/') && request.method === 'PUT') {
+      const context = await requireAdmin(request, env); const userId = decodeURIComponent(url.pathname.slice('/api/v1/admin/clients/'.length)); const input = await body(request);
+      if (!userId || userId.includes('/')) return json({ error: 'Cliente inválido.' }, 400);
+      const current = await env.DB.prepare('SELECT id,tenant_id,role FROM users WHERE id=?').bind(userId).first<{ id: string; tenant_id: string; role: string }>();
+      if (!current) return json({ error: 'Cliente não encontrado.' }, 404);
+      const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
+      const plan = adminPlan(input.plan); const status = adminStatus(input.status); const expiry = plan ? adminExpiry(input.planExpiresAt, plan) : null;
+      if (name.length < 2 || name.length > 120 || !email.includes('@') || email.length > 254 || password.length > 128) return json({ error: 'Informe nome e e-mail válidos.' }, 400);
+      if (password && password.length < 8) return json({ error: 'A nova senha deve ter pelo menos 8 caracteres.' }, 400);
+      if (!plan) return json({ error: 'Plano inválido.' }, 400);
+      if (!status) return json({ error: 'Status inválido.' }, 400);
+      if (current.role === 'admin' && status !== 'active') return json({ error: 'A conta administradora principal não pode ser bloqueada por esta tela.' }, 400);
+      if (expiry?.error) return json({ error: expiry.error }, 400);
+      const duplicate = await env.DB.prepare('SELECT id FROM users WHERE lower(email)=lower(?) AND id<>?').bind(email, userId).first();
+      if (duplicate) return json({ error: 'Este e-mail já está cadastrado.' }, 409);
+      const now = new Date().toISOString();
+      const statements = [
+        env.DB.prepare('UPDATE users SET name=?,email=?,plan=?,plan_expires_at=?,status=? WHERE id=?').bind(name, email, plan, expiry?.value ?? null, status, userId),
+        env.DB.prepare('UPDATE tenants SET name=? WHERE id=?').bind(`Conta de ${name}`, current.tenant_id),
+        env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'admin.client.updated', JSON.stringify({ targetUserId: userId, targetTenantId: current.tenant_id, email, plan, status, passwordChanged: Boolean(password) }), now)
+      ];
+      if (password) statements.push(env.DB.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(await passwordHash(password), userId));
+      if (password || status === 'blocked') statements.push(env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now, userId));
+      await env.DB.batch(statements);
+      return json({ ok: true });
+    }
+    if (url.pathname === '/api/v1/admin/devices' && request.method === 'GET') {
+      await requireAdmin(request, env);
+      const devices = await env.DB.prepare(`SELECT d.id,d.name,d.platform,d.app_version AS appVersion,d.last_seen_at AS lastSeenAt,d.revoked_at AS revokedAt,u.name AS clientName,u.email AS clientEmail
+        FROM devices d JOIN users u ON u.id=d.user_id ORDER BY d.last_seen_at DESC`).all();
+      return json({ devices: devices.results });
+    }
+    if (url.pathname === '/api/v1/admin/overview' && request.method === 'GET') { await requireAdmin(request, env); const clients = await env.DB.prepare('SELECT COUNT(*) AS value FROM users').first<{ value: number }>(); const devices = await env.DB.prepare('SELECT COUNT(*) AS value FROM devices WHERE revoked_at IS NULL').first<{ value: number }>(); return json({ clients: Number(clients?.value || 0), devices: Number(devices?.value || 0) }); }
     if (url.pathname.startsWith('/api/')) return json({ error: 'Endpoint não encontrado' }, 404);
     if (url.pathname === '/financeiro' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/financeiro.html', request.url), request));
     if (url.pathname === '/app' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/app-clone/index.html', request.url), request));

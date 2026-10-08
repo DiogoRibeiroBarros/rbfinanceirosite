@@ -10,4 +10,6 @@ async function request(path,body){const r=await fetch(path,{method:'POST',header
 function openSession(data){localStorage.setItem(tokenKey,data.token);auth.classList.add('hidden');app.classList.remove('hidden');$('#frame').src='/app-clone/?tenant='+encodeURIComponent(data.user.tenantId)}
 form.onsubmit=async e=>{e.preventDefault();message('');const input={email:$('#email').value,password:$('#password').value};if(register)input.name=$('#name').value;try{openSession(await request(register?'/api/v1/auth/register':'/api/v1/auth/login',input))}catch(err){message(err.message)}};$('#toggle').onclick=setMode;
 if(localStorage.getItem(tokenKey)){fetch('/api/v1/me',{headers:{authorization:'Bearer '+localStorage.getItem(tokenKey)}}).then(r=>r.ok?r.json():null).then(user=>{if(!user){localStorage.removeItem(tokenKey);return}auth.classList.add('hidden');app.classList.remove('hidden');$('#frame').src='/app-clone/?tenant='+encodeURIComponent(user.tenantId)}).catch(()=>{})}
+</script><script>
+const heroTitle=document.querySelector('.rb-access-hero h2');if(heroTitle)heroTitle.innerHTML='Crie seu espaço financeiro.<br><span>Organize. Alcance. Conquiste.</span>';const heroCopy=document.querySelector('.rb-access-hero>p');if(heroCopy)heroCopy.textContent='Cadastre-se gratuitamente, tenha seus dados protegidos e acompanhe suas finanças de onde estiver.';
 </script></body></html>
