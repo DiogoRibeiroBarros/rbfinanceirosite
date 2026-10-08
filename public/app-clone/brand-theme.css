@@ -14,6 +14,7 @@ body.rb-finance {
 .rb-finance .rb-finance-brand-copy small { color:var(--rb-gold); font-size:10px; letter-spacing:.14em; text-transform:uppercase; }
 .rb-finance .sidebar-toggle { top:18px; right:0; background:var(--panel-2); color:var(--rb-gold); border-color:rgba(244,198,81,.3); }
 .rb-finance .sidebar-toggle:hover { background:var(--rb-gold); color:#151307; }
+.rb-finance .sidebar-collapsed .sidebar-toggle { top:52px; right:12px; }
 .rb-finance .brand-collapsed-icon { filter:drop-shadow(0 0 12px rgba(244,198,81,.16)); }
 .rb-finance .profile-switcher,.rb-finance .sidebar-search { background:var(--panel); border:1px solid var(--line); }
 .rb-finance .profile-switcher { padding:13px; }

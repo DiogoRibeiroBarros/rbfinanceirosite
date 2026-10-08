@@ -50,6 +50,7 @@ test('a camada visual tem os dois temas e preserva ações da conta', () => {
   assert.match(css, /body\.rb-finance\[data-theme="light"\]/);
   assert.match(css, /@media\(max-width:760px\)/);
   assert.match(css, /\.settings-page\s*\{\s*left:0!important/);
+  assert.match(css, /\.rb-finance \.sidebar-collapsed \.sidebar-toggle \{ top:52px; right:12px; \}/);
   const ui = read('public/app-clone/commercial-ui.js');
   for (const action of ['profile', 'refresh', 'devices', 'verify', 'logout', 'checkout', 'portal', 'import-data']) {
     assert.ok(ui.includes(`data-commercial="${action}"`), action);
