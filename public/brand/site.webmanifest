@@ -1,0 +1,10 @@
+{
+  "name": "RB Gestão Financeira",
+  "short_name": "RB Gestão",
+  "start_url": "/gestao",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#060d18",
+  "theme_color": "#060d18",
+  "icons": [{ "src": "/brand/rb-symbol.png", "sizes": "1254x1254", "type": "image/png", "purpose": "any" }]
+}

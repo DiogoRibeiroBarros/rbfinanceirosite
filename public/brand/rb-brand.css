@@ -1,0 +1,112 @@
+/* Official artwork remains unmodified. Gold, navy and silver are shared by both portals. */
+:root, body {
+  --rb-bg:#060d18; --rb-panel:#0e1b2d; --rb-panel-2:#14253b; --rb-input:#091526;
+  --rb-gold:#f4c651; --rb-gold-bright:#ffe29a; --rb-gold-ink:#a57816;
+  --rb-text:#f1f5fc; --rb-muted:#a3b1c6; --rb-line:rgba(172,194,224,.16);
+  --rb-success:#7dd3b0; --rb-danger:#ff9898;
+  --bg:var(--rb-bg); --panel:var(--rb-panel); --panel2:var(--rb-panel-2);
+  --panel-2:var(--rb-panel-2); --surface:var(--rb-panel); --surface-2:var(--rb-panel-2);
+  --surface-3:var(--rb-input); --line:var(--rb-line); --text:var(--rb-text); --muted:var(--rb-muted);
+  --lime:var(--rb-gold); --lime-2:var(--rb-gold-bright); --warning:var(--rb-gold);
+  --danger:var(--rb-danger); --red:var(--rb-danger); --amber:var(--rb-gold);
+  --shadow:0 22px 70px rgba(0,0,0,.3);
+}
+body { background:radial-gradient(ellipse at 0 0,rgba(27,61,101,.5),transparent 54%),radial-gradient(ellipse at 100% 5%,rgba(244,198,81,.075),transparent 35%),var(--rb-bg); color:var(--rb-text); font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif; }
+button,input,select,textarea { font:inherit; }
+button,a,input,select,textarea { -webkit-tap-highlight-color:transparent; }
+button:focus-visible,a:focus-visible { outline:2px solid var(--rb-gold-bright); outline-offset:4px; }
+body input,body select,body textarea { color:var(--text); background:var(--rb-input); border-color:var(--line); }
+body input:focus,body select:focus,body textarea:focus { border-color:var(--rb-gold); box-shadow:0 0 0 3px rgba(244,198,81,.14); }
+body input::placeholder { color:#8293ab; }
+body .btn { min-height:44px; border:1px solid var(--line); background:var(--rb-panel-2); color:var(--text); border-radius:12px; transition:background .15s,border-color .15s; }
+body .btn-primary,.rb-access .primary { color:#151307; background:linear-gradient(135deg,#ffe39b,#f4c651 60%,#e8b63b); border-color:#f9d47a; box-shadow:0 6px 20px rgba(222,161,38,.12); }
+body .btn-primary:hover,.rb-access .primary:hover { background:linear-gradient(135deg,#ffeabb,#f8d36d); }
+body .btn-danger { background:#432333; color:#ffc3c3; border-color:rgba(255,152,152,.2); }
+body .btn-ghost { color:var(--muted); background:transparent; }
+body .btn-ghost:hover { color:var(--rb-gold-bright); background:rgba(244,198,81,.06); border-color:rgba(244,198,81,.35); }
+body .eyebrow { color:var(--rb-gold); letter-spacing:.15em; }
+body .card,body .login-card { background:linear-gradient(135deg,rgba(20,37,59,.96),rgba(11,23,40,.98)); border-color:var(--line); box-shadow:0 16px 44px rgba(0,0,0,.18); }
+body .card { border-radius:20px; padding:24px; }
+body .sidebar { background:linear-gradient(180deg,#0b1728,#081320); border-color:var(--line); }
+body .topbar { background:rgba(8,19,34,.94); border-color:var(--line); }
+body .nav { gap:8px; }
+body .nav button { min-height:46px; color:var(--muted); border:1px solid transparent; }
+body .nav button:hover { background:#15273e; color:var(--text); }
+body .nav button.active { color:var(--rb-gold-bright); background:linear-gradient(90deg,rgba(244,198,81,.16),rgba(244,198,81,.045)); border-color:rgba(244,198,81,.2); box-shadow:inset 3px 0 var(--rb-gold); }
+body .avatar { background:#1d304c; color:var(--rb-gold-bright); border:1px solid rgba(244,198,81,.4); }
+body .status.ok,body .badge.ok { background:rgba(125,211,176,.11); color:var(--rb-success); }
+body .status.off,body .badge.red { background:rgba(255,152,152,.1); color:var(--rb-danger); }
+body .status.pending,body .badge.amber { background:rgba(244,198,81,.12); color:var(--rb-gold-bright); }
+body .notice { background:rgba(244,198,81,.075); border-color:rgba(244,198,81,.25); color:#e6d7ad; }
+body .toolbar { gap:12px; }
+body .toolbar select { width:auto; min-width:148px; }
+body .table th { padding-block:18px; color:#bdc9da; background:rgba(27,49,79,.35); }
+body .table td { padding-block:19px; }
+body .actions { gap:10px; }
+body .table-card { padding:24px; }
+body .page-head { margin-bottom:30px; }
+body .page-head > div { min-width:0; max-width:100%; }
+body .page-head h1 { overflow-wrap:anywhere; }
+body .stats { gap:18px; }
+body .stat-value.good,body .good { color:var(--rb-success); }
+.rb-official-lockup { display:block; width:100%; aspect-ratio:2.65; object-fit:cover; object-position:center; }
+.rb-official-icon { display:block; width:52px; height:52px; flex:0 0 auto; object-fit:contain; }
+.rb-site-brand { display:flex; align-items:center; gap:15px; margin-bottom:40px; }
+.rb-site-brand strong { display:block; font-size:19px; color:var(--text); letter-spacing:.02em; }
+.rb-site-brand small { display:block; color:var(--rb-gold); margin-top:5px; font-size:11px; letter-spacing:.14em; text-transform:uppercase; }
+.rb-access .shell { max-width:1280px; margin:auto; grid-template-columns:minmax(0,1fr) minmax(0,460px); align-items:center; gap:clamp(36px,7vw,100px); padding:48px clamp(24px,5vw,72px); }
+.rb-access-hero { max-width:620px; position:relative; }
+.rb-access-hero h2 { margin:20px 0; font-size:clamp(38px,4.5vw,66px); line-height:1.08; letter-spacing:-.045em; color:var(--text); }
+.rb-access-hero h2 span { color:var(--rb-gold-bright); }
+.rb-access-hero > p { max-width:480px; color:var(--muted); font-size:17px; line-height:1.75; }
+.rb-access-benefits { display:grid; gap:16px; margin-top:38px; }
+.rb-access-benefit { display:flex; align-items:center; gap:15px; color:#c3cfdf; }
+.rb-access-benefit b { display:grid; place-items:center; width:36px; height:36px; flex:0 0 auto; font-size:11px; border:1px solid rgba(244,198,81,.24); border-radius:11px; background:rgba(244,198,81,.045); color:var(--rb-gold); }
+.rb-access .card { width:100%; padding:36px; border-radius:26px; border-top-color:rgba(244,198,81,.35); box-shadow:0 32px 70px rgba(0,0,0,.3); }
+.rb-access .card h1 { font-size:30px; letter-spacing:-.035em; margin:14px 0 12px; }
+.rb-access .card .muted { line-height:1.65; font-size:14px; }
+.rb-access .card label { margin-top:24px; color:#c0ccde; font-size:13px; }
+.rb-access .card input { padding:15px; min-height:50px; border-radius:12px; }
+.rb-access .primary { min-height:50px; margin-top:28px; }
+.rb-access .link { border:0; color:var(--rb-gold-bright); background:none; }
+.rb-access .rb-access-footer { color:#8293ab; font-size:11px; border-top:1px solid var(--line); padding-top:20px; margin-top:20px; text-align:center; }
+.rb-admin .login { max-width:1320px; grid-template-columns:minmax(0,1fr) minmax(0,440px); gap:clamp(40px,7vw,100px); padding:64px 5vw; }
+.rb-admin .hero > .rb-official-lockup { max-width:450px; margin-bottom:35px; }
+.rb-admin .hero h1 { font-size:clamp(42px,5.4vw,70px); line-height:1.08; margin:18px 0 22px; letter-spacing:-.05em; }
+.rb-admin .hero h1 span { color:var(--rb-gold-bright); }
+.rb-admin .hero p { font-size:17px; line-height:1.75; }
+.rb-admin .pill { background:rgba(244,198,81,.04); color:#c4d0e0; border-color:rgba(244,198,81,.2); }
+.rb-admin .login-card { padding:34px; border-top-color:rgba(244,198,81,.35); border-radius:26px; }
+.rb-admin .login-card h2 { font-size:28px; margin:15px 0; letter-spacing:-.035em; }
+.rb-admin .login-card input { min-height:49px; }
+.rb-admin .app { grid-template-columns:270px minmax(0,1fr); }
+.rb-admin .sidebar { padding:25px 18px; gap:28px; }
+.rb-admin .brand-small { padding:4px 6px 12px; border-bottom:1px solid var(--line); }
+.rb-admin .content { padding:36px; }
+.rb-admin .grid.two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.rb-admin .card { min-width:0; }
+.rb-admin .card:has(table) { overflow-x:auto; }
+.rb-admin-dialog { background:var(--rb-panel)!important; border-color:var(--line)!important; max-height:calc(100dvh - 40px); overflow:auto; }
+.rb-brand-toast { background:var(--rb-gold)!important; color:#151307!important; }
+@media(max-width:900px) {
+  .rb-admin .login { grid-template-columns:1fr; padding:32px 20px; max-width:500px; gap:28px; }
+  .rb-admin .hero { display:block; }
+  .rb-admin .hero > .rb-official-lockup { max-width:320px; margin:0 auto; }
+  .rb-admin .hero > :not(.rb-official-lockup) { display:none; }
+  .rb-admin .app { grid-template-columns:minmax(0,1fr); }
+  .rb-admin .sidebar { width:280px; }
+  .rb-admin .content { padding:26px 18px; }
+  .rb-admin .grid.two { grid-template-columns:1fr; }
+  .rb-access .shell { grid-template-columns:1fr; max-width:520px; gap:28px; padding:32px 20px; }
+  .rb-access .rb-site-brand { margin:0; }
+  .rb-access-hero > :not(.rb-site-brand) { display:none; }
+}
+@media(max-width:520px) {
+  .rb-access .card,.rb-admin .login-card { padding:26px 22px; border-radius:22px; }
+  .rb-access .card h1 { font-size:27px; }
+  .rb-site-brand strong { font-size:17px; }
+  body .toolbar { flex-wrap:wrap; }
+  body .toolbar input { flex:1 1 100%; }
+  body .toolbar select { flex:1; min-width:0; }
+}
+@media(prefers-reduced-motion:reduce) { button { transition:none!important; } }
