@@ -1,6 +1,16 @@
 # Identidade visual — versão 0.1.3
 
-Atualização visual preparada em 08/10/2026. Não publicada em produção nesta tarefa.
+Atualização visual publicada em produção em 08/10/2026, após autorização do usuário.
+
+## Publicação
+
+- Worker: `rbfinanceirosite-api`, na conta Cloudflare já configurada.
+- Gestão Financeira: https://rbfinanceirosite-api.rbgestao.workers.dev/gestao
+- Painel administrativo: https://rbfinanceirosite-api.rbgestao.workers.dev/admin
+- Versão ativa (100%): `64320599-b290-44d0-bdaf-487375d217b8`.
+- Publicação registrada em `2026-10-08T12:49:05Z` com identificação `v0.1.3`.
+- Deploy com `--keep-vars --strict`, preservando variáveis remotas e recusando conflitos de configuração. Nenhuma migração de banco, alteração de credencial ou escrita em dados de clientes foi executada.
+- Verificação pós-publicação: 11 páginas/assets com HTTP 200 e SHA-256 idêntico aos arquivos preparados; health JSON online; `/api/v1/me` e `/api/v1/account` retornam HTTP 401 JSON sem autenticação. Total: 14 verificações remotas somente leitura.
 
 ## Arquivos oficiais
 
@@ -27,4 +37,4 @@ Atualização visual preparada em 08/10/2026. Não publicada em produção nesta
 - Não foram alterados dados de clientes em produção. A inspeção dos formulários administrativos valida sua apresentação, não certifica CRUD remoto: a interface administrativa herdada ainda contém dados demonstrativos e ações em memória.
 - O ICO financeiro foi validado por identidade de bytes, referências HTML e resposta HTTP local; a aparência da guia nativa do navegador não foi capturada.
 
-As capturas da prévia ficam em `.wrangler/brand-*.png` e não entram no Git. Publicação, push e novas migrações remotas dependem de autorização explícita.
+As capturas da prévia ficam em `.wrangler/brand-*.png` e não entram no Git. Novas publicações e migrações remotas continuam dependendo de autorização explícita.
