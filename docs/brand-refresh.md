@@ -37,4 +37,4 @@ Atualização visual publicada em produção em 08/10/2026, após autorização 
 - Não foram alterados dados de clientes em produção. A inspeção dos formulários administrativos valida sua apresentação, não certifica CRUD remoto: a interface administrativa herdada ainda contém dados demonstrativos e ações em memória.
 - O ICO financeiro foi validado por identidade de bytes, referências HTML e resposta HTTP local; a aparência da guia nativa do navegador não foi capturada.
 
-As capturas da prévia ficam em `.wrangler/brand-*.png` e não entram no Git. Novas publicações e migrações remotas continuam dependendo de autorização explícita.
+As capturas da prévia ficam em `.wrangler/brand-*.png` e não entram no Git. Posteriormente, em 08/10/2026, o usuário autorizou futuras publicações e migrações aditivas no escopo deste projeto; os limites estão registrados em `AGENTS.md`.

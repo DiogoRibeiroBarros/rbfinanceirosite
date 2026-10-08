@@ -461,9 +461,9 @@
   function loadState() {
     try {
       var loadedStore = storageService ? storageService.load() : null;
-      var profileRaw = loadedStore ? JSON.stringify(loadedStore) : (root.localStorage ? root.localStorage.getItem(PROFILE_STORE_KEY) : null);
+      var profileRaw = loadedStore ? JSON.stringify(loadedStore) : (!root.RBTenantStorage && root.localStorage ? root.localStorage.getItem(PROFILE_STORE_KEY) : null);
       var raw = null;
-      if (!profileRaw) raw = root.localStorage ? root.localStorage.getItem(STORE_KEY) : null;
+      if (!profileRaw && !root.RBTenantStorage) raw = root.localStorage ? root.localStorage.getItem(STORE_KEY) : null;
       profileStore = profileRaw ? normalizeProfileStore(JSON.parse(profileRaw)) : createProfileStoreFromLegacy(raw ? JSON.parse(raw) : null);
       state = profileStore.sharedData;
       if (!profileRaw) saveProfileStore();
@@ -698,6 +698,7 @@
   function cardTransactionIsBilledIn(t, key) {
     var start = parseDateBR(t.date);
     start = new Date(start.getFullYear(), start.getMonth() + Number(t.billingMonthOffset || 0), 1);
+    if (/^\d{4}-\d{2}$/.test(t.firstBillingMonth || '')) start = new Date(Number(t.firstBillingMonth.slice(0,4)), Number(t.firstBillingMonth.slice(5,7))-1, 1);
     var targetParts = key.split('-');
     var target = new Date(Number(targetParts[0]), Number(targetParts[1]) - 1, 1);
     var diff = (target.getFullYear() - start.getFullYear()) * 12 + (target.getMonth() - start.getMonth());
@@ -705,16 +706,84 @@
     if (Number(t.recurrenceMonths || 0) > 0) return diff >= 0 && diff < Number(t.recurrenceMonths || 0);
     return diff === 0;
   }
-  function cardBilledAmount(t) { return Number(t.installments || 1) > 1 ? roundMoney(Number(t.amount || 0) / Number(t.installments || 1)) : Number(t.amount || 0); }
+  function cardBilledAmount(t, key) {
+    var count=Math.max(1,Number(t.installments||1)),cents=toCents(t.amount||0);
+    if(count<=1)return cents/100;
+    var first=t.firstBillingMonth||addMonthsKey(monthFromBR(t.date),Number(t.billingMonthOffset||0));
+    var last=key && key===addMonthsKey(first,count-1);
+    var part=Math.floor(cents/count);
+    return (last?cents-part*(count-1):part)/100;
+  }
   function cardInvoicePayment(cardId, key) { return state.invoicePayments.find(function(p){ return p.cardId === cardId && p.month === key; }); }
   function cardInvoiceTotal(cardId, key) {
-    return roundMoney(sum(state.cardTransactions.filter(function(t){ return t.cardId === cardId && cardTransactionIsBilledIn(t, key); }), cardBilledAmount));
+    var billed=sum(state.cardTransactions.filter(function(t){ return t.cardId === cardId && cardTransactionIsBilledIn(t, key); }),function(t){return cardBilledAmount(t,key);});
+    var payment=cardInvoicePayment(cardId,key);
+    // The financed principal moves to future invoices; it is not a cash payment.
+    return roundMoney(Math.max(0,billed-Number(payment&&payment.financedAmount||0)));
   }
   function cardAvailableLimit(card, key) {
-    var used = sum(state.cardTransactions.filter(function(t){ return t.cardId === card.id && cardTransactionIsBilledIn(t, key); }), function(t){
-      return t.consumeTotalLimit ? Number(t.amount || 0) : cardBilledAmount(t);
+    var used=sum(state.cardTransactions.filter(function(t){return t.cardId===card.id && (t.sourceInvoiceMonth||monthFromBR(t.date))<=key;}),function(t){
+      if(Number(t.installments||1)>1)return Number(t.amount||0);
+      var recurrence=Math.max(1,Number(t.recurrenceMonths||0)),start=t.sourceInvoiceMonth||monthFromBR(t.date);
+      var elapsed=(Number(key.slice(0,4))-Number(start.slice(0,4)))*12+Number(key.slice(5,7))-Number(start.slice(5,7))+1;
+      return Number(t.amount||0)*Math.min(recurrence,Math.max(0,elapsed));
     });
-    return roundMoney(Number(card.limit || 0) - used);
+    state.invoicePayments.filter(function(p){return p.cardId===card.id;}).forEach(function(p){
+      if(p.month<=key)used-=Number(p.financedAmount||0); // avoid counting the same principal twice
+      if(monthFromBR(p.date||p.month+'-01')<=key)used-=Number(p.paidAmount||0);
+    });
+    return roundMoney(Number(card.limit||0)-Math.max(0,used));
+  }
+  function applyInvoiceOperation(cardId,key,input) {
+    if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))throw new Error('Competência inválida.');
+    var card=state.cards.find(function(c){return c.id===cardId;});
+    if(!card)throw new Error('Cartão não encontrado.');
+    var current=cardInvoicePayment(cardId,key)||{},mode=String(input.mode||'Integral');
+    if(['Integral','Parcial','Parcelamento'].indexOf(mode)<0)throw new Error('Modo inválido.');
+    var amount=Number(input.amount),count=Number(input.installments==null?1:input.installments),interest=Number(input.interestPercent==null?0:input.interestPercent);
+    if(!Number.isFinite(amount)||toCents(amount)<1||!Number.isSafeInteger(Math.round(amount*100)))throw new Error('Informe um valor maior que zero.');
+    amount=roundMoney(amount);
+    var total=roundMoney(cardInvoiceTotal(cardId,key)+Number(current.financedAmount||0));
+    var paid=Number(current.paidAmount||0),payment=Object.assign({},current,{id:current.id||uid(),cardId:cardId,month:key,mode:mode});
+    var timestamp=new Date().toISOString(),invoiceKey=cardId+'|'+key;
+    if(mode==='Parcelamento') {
+      if(!Number.isInteger(count)||count<1||count>600||!Number.isFinite(interest)||interest<0)throw new Error('Informe parcelas inteiras e juros válidos.');
+      if(toCents(amount)>toCents(Math.max(0,total-paid)))throw new Error('O valor parcelado não pode ultrapassar o saldo da fatura.');
+      if(current.financingTransactionId) {
+        var old=state.cardTransactions.find(function(t){return t.id===current.financingTransactionId;});
+        if(old&&state.invoicePayments.some(function(p){return p.cardId===cardId&&p.month>=old.firstBillingMonth&&p.month<=addMonthsKey(old.firstBillingMonth,Number(old.installments||1)-1)&&(Number(p.paidAmount||0)>0||Number(p.financedAmount||0)>0);} ))throw new Error('Este parcelamento já possui faturas pagas ou reparceladas. Preserve o histórico de pagamentos.');
+      }
+      var financedTotal=roundMoney(amount*(1+interest/100));
+      if(!Number.isFinite(financedTotal)||!Number.isSafeInteger(Math.round(financedTotal*100)))throw new Error('Valor total do parcelamento inválido.');
+      var transactionId=current.financingTransactionId||'invoice-financing-'+payment.id;
+      var transaction={id:transactionId,cardId:cardId,title:'Parcelamento da fatura · '+monthTitle(key),amount:financedTotal,category:state.categories.card[0],date:input.date||todayBR(),firstBillingMonth:addMonthsKey(key,1),billingMonthOffset:1,installments:count,recurrenceMonths:0,consumeTotalLimit:true,origin:'invoice-financing',sourceInvoiceMonth:key,sourceInvoiceId:invoiceKey,interestPercent:interest,notes:'Principal '+money(amount)+' · juros totais '+interest+'%'};
+      payment.financedAmount=roundMoney(amount);payment.financedTotal=financedTotal;payment.financingTransactionId=transactionId;payment.installments=count;payment.interestPercent=interest;
+      payment.paidAmount=paid;payment.date=current.date||input.date||todayBR();payment.bankAccountId=current.bankAccountId||'';
+      state.cardTransactions=state.cardTransactions.filter(function(t){return t.id!==transactionId;});state.cardTransactions.push(transaction);
+    } else {
+      var due=roundMoney(total-Number(current.financedAmount||0));
+      if(toCents(amount)>toCents(due))throw new Error('O pagamento não pode ultrapassar o valor da fatura.');
+      var accountId=String(input.bankAccountId||'');
+      if(!state.bankAccounts.some(function(a){return a.id===accountId&&a.active!==false;}))throw new Error('Selecione uma conta ativa para o pagamento efetivo.');
+      payment.paidAmount=roundMoney(amount);payment.bankAccountId=accountId;payment.date=input.date||todayBR();
+    }
+    state.invoicePayments=state.invoicePayments.filter(function(p){return !(p.cardId===cardId&&p.month===key);});state.invoicePayments.push(payment);
+    // Only an explicitly recorded cash payment is linked to a bank debit.
+    if(mode!=='Parcelamento') {
+      state.bankTransactions=state.bankTransactions.filter(function(t){return t.relatedInvoiceId!==invoiceKey;});
+      if(payment.bankAccountId&&payment.paidAmount>0)state.bankTransactions.push({id:uid(),bankAccountId:payment.bankAccountId,type:'Pagamento de cartão',direction:'debit',amountCents:toCents(payment.paidAmount),description:'Pagamento da fatura '+card.name,transactionDate:payment.date,relatedCardId:cardId,relatedInvoiceId:invoiceKey,origin:'invoice-payment',createdAt:timestamp,updatedAt:timestamp});
+    }
+    return payment;
+  }
+  function cardTransactionHasFinancing(t) {
+    return Boolean(t&&(t.origin==='invoice-financing'||state.invoicePayments.some(function(p){return p.cardId===t.cardId&&Number(p.financedAmount||0)>0&&cardTransactionIsBilledIn(t,p.month);} )));
+  }
+  function invoiceInterestPercent(value) {
+    var text=String(value==null?'':value).trim().replace(/\s/g,'');
+    if(!text)return 0;
+    if(text.indexOf(',')>=0)text=text.replace(/\./g,'').replace(',','.');
+    if(!/^(?:\d+\.?\d*|\.\d+)$/.test(text)||!Number.isFinite(Number(text)))throw new Error('Informe juros totais válidos, por exemplo 2,5.');
+    return Number(text);
   }
   function cardBestPurchaseDay(card) {
     var closing=Math.max(1,Math.min(31,Number(card.closingDay||1)));
@@ -737,7 +806,7 @@
     return {
       cardCount: cards.length,
       purchaseCount: transactions.length,
-      purchaseTotal: roundMoney(sum(transactions, cardBilledAmount)),
+      purchaseTotal: roundMoney(sum(transactions,function(t){return cardBilledAmount(t,key);})),
       totalLimit: totalLimit,
       committedLimit: roundMoney(totalLimit - availableTotal),
       availableLimit: availableTotal,
@@ -1327,7 +1396,23 @@
     var rows=items.map(function(item){var institution=institutionById(item.financialInstitutionId);return '<div class="inactive-item">'+institutionIcon(institution)+'<div class="item-main"><strong>'+escapeHtml(item.name)+'</strong><small>'+(institution?escapeHtml(institution.name):'Instituição não definida')+'</small></div><button class="primary-btn" data-action="'+(accounts?'reactivate-account':'reactivate-card')+'" data-id="'+item.id+'">Reativar</button></div>';}).join('');
     $('modal-root').innerHTML='<div class="modal-backdrop"><div class="modal inactive-manager-modal"><div class="modal-title-row"><div><h2>'+title+'</h2><p class="modal-desc">Consulte os itens ocultos e reative quando precisar.</p></div><button class="modal-close" data-action="close-modal">×</button></div><div class="inactive-list">'+(rows||empty(accounts?'🏛️':'💳','Nenhum item inativo','Os itens inativados aparecerão aqui.'))+'</div></div></div>';
   }
-  function renderInvoices() { var rows=state.cards.filter(function(card){return card.active!==false;}).map(function(card){var total=cardInvoiceTotal(card.id,selectedMonth),payment=cardInvoicePayment(card.id,selectedMonth),paid=Number(payment&&payment.paidAmount||0),open=Math.max(0,total-paid),institution=institutionById(card.financialInstitutionId);return {card:card,total:total,paid:paid,open:open,institution:institution};});var openTotal=rows.reduce(function(sum,item){return sum+item.open;},0);return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="invoices">Relatório PDF</button></div></div><div class="grid grid-3">'+metricCard('Faturas abertas',money(openTotal),openTotal?'red':'green',monthTitle(selectedMonth))+metricCard('Cartões com fatura',String(rows.filter(function(item){return item.total>0;}).length),'yellow')+metricCard('Faturas pagas',money(rows.reduce(function(sum,item){return sum+item.paid;},0)),'green')+'</div><div class="card invoices-panel"><div class="card-header"><div><div class="card-title">Faturas de '+monthTitle(selectedMonth)+'</div><div class="card-subtitle">Compras, pagamentos e conta utilizada</div></div></div><div class="list">'+(rows.length?rows.map(function(item){var account=state.bankAccounts.find(function(a){return a.id===(cardInvoicePayment(item.card.id,selectedMonth)||{}).bankAccountId;});return '<div class="invoice-card-row">'+institutionIcon(item.institution)+'<div class="item-main"><div class="item-title">'+escapeHtml(item.card.name)+'</div><div class="item-subtitle">Vence dia '+escapeHtml(item.card.dueDay)+(account?' · paga por '+escapeHtml(account.name):'')+'</div></div><div><small>Fatura</small><strong>'+money(item.total)+'</strong></div><div><small>Em aberto</small><strong class="'+(item.open?'red':'green')+'">'+money(item.open)+'</strong></div><button class="success-btn" data-action="pay-invoice" data-id="'+item.card.id+'">Pagar</button></div>';}).join(''):empty('📄','Nenhuma fatura','Cadastre cartões e compras para acompanhar as faturas.'))+'</div></div>'; }
+  function renderInvoices() {
+    var rows=state.cards.filter(function(card){return card.active!==false;}).map(function(card){
+      var total=cardInvoiceTotal(card.id,selectedMonth),payment=cardInvoicePayment(card.id,selectedMonth)||{},paid=Number(payment.paidAmount||0);
+      return {card:card,total:total,payment:payment,paid:paid,open:roundMoney(Math.max(0,total-paid)),institution:institutionById(card.financialInstitutionId)};
+    });
+    var openTotal=roundMoney(sum(rows,function(item){return item.open;}));
+    var list=rows.map(function(item){
+      var account=state.bankAccounts.find(function(a){return a.id===item.payment.bankAccountId;});
+      var financed=Number(item.payment.financedAmount||0);
+      var note=financed?' · '+money(financed)+' transferidos para '+item.payment.installments+' parcela(s) futuras':'';
+      var actions='<div class="row wrap invoice-actions"><button class="success-btn" data-action="pay-invoice" data-id="'+item.card.id+'" '+(!item.open&&!item.paid?'disabled':'')+'>Pagar</button>';
+      if(item.open||financed)actions+='<button class="secondary-btn" data-action="finance-invoice" data-id="'+item.card.id+'">'+(financed?'Ver parcelamento':'Parcelar fatura')+'</button>';
+      actions+='</div>';
+      return '<div class="invoice-card-row">'+institutionIcon(item.institution)+'<div class="item-main"><div class="item-title">'+escapeHtml(item.card.name)+'</div><div class="item-subtitle">Vence dia '+escapeHtml(item.card.dueDay)+(account?' · paga por '+escapeHtml(account.name):'')+escapeHtml(note)+'</div></div><div><small>Fatura</small><strong>'+money(item.total)+'</strong></div><div><small>Em aberto</small><strong class="'+(item.open?'red':'green')+'">'+money(item.open)+'</strong></div>'+actions+'</div>';
+    }).join('');
+    return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="invoices">Relatório PDF</button></div></div><div class="grid grid-3">'+metricCard('Faturas abertas',money(openTotal),openTotal?'red':'green',monthTitle(selectedMonth))+metricCard('Cartões com fatura',String(rows.filter(function(item){return item.total>0||item.payment.financedAmount>0;}).length),'yellow')+metricCard('Faturas pagas',money(sum(rows,function(item){return item.paid;})),'green')+'</div><div class="card invoices-panel"><div class="card-header"><div><div class="card-title">Faturas de '+monthTitle(selectedMonth)+'</div><div class="card-subtitle">Parcelar mantém as próximas faturas em aberto. Apenas pagar desconta da conta.</div></div></div><div class="list">'+(rows.length?list:empty('📄','Nenhuma fatura','Cadastre cartões e compras para acompanhar as faturas.'))+'</div></div>';
+  }
 
   function renderReports() {
     var reportModules=['dashboard','accounts','investments','entries','cards','invoices','salary','loans','subscriptions','home-expenses','categories','institutions','reports','settings','help'];
@@ -1506,12 +1591,13 @@
     });
     monthTransactions = sortRecords(monthTransactions, options.purchaseSort, {
       name:function(t){ return t.title; },
-      amount:function(t){ return cardBilledAmount(t); },
+      amount:function(t){ return cardBilledAmount(t,selectedMonth); },
       date:function(t){ return parseDateBR(t.date); }
     });
     var transHtml = monthTransactions.length ? monthTransactions.map(function(t){
       var card = state.cards.find(function(c){ return c.id === t.cardId; });
-      return '<div class="invoice-line"><div><strong>' + escapeHtml(t.title) + '</strong><div class="item-subtitle">' + escapeHtml(card ? card.name : 'Cartão removido') + ' · ' + categoryInline('card',t.category) + ' · ' + escapeHtml(t.date) + (Number(t.installments || 1) > 1 ? ' · ' + t.installments + 'x' : '') + '</div></div><div class="row"><strong class="red">' + money(cardBilledAmount(t)) + '</strong><button class="secondary-btn" data-action="edit-card-transaction" data-id="' + t.id + '">Editar</button><button class="danger-btn" data-action="delete-card-transaction" data-id="' + t.id + '">Excluir</button></div></div>';
+      var actions=cardTransactionHasFinancing(t)?'<span class="muted">Vinculada a parcelamento de fatura</span>':'<button class="secondary-btn" data-action="edit-card-transaction" data-id="'+t.id+'">Editar</button><button class="danger-btn" data-action="delete-card-transaction" data-id="'+t.id+'">Excluir</button>';
+      return '<div class="invoice-line"><div><strong>' + escapeHtml(t.title) + '</strong><div class="item-subtitle">' + escapeHtml(card ? card.name : 'Cartão removido') + ' · ' + categoryInline('card',t.category) + ' · ' + escapeHtml(t.date) + (Number(t.installments || 1) > 1 ? ' · ' + t.installments + 'x' : '') + '</div></div><div class="row wrap"><strong class="red">' + money(cardBilledAmount(t,selectedMonth)) + '</strong>'+actions+'</div></div>';
     }).join('') : '<div class="item"><span class="muted">Nenhuma compra faturada neste mês.</span></div>';
     var summary = cardSummary(cards, selectedMonth, monthTransactions);
     var summaryHtml = '<div class="card card-summary" style="margin-bottom:16px"><div class="card-header"><div><div class="card-title">Resumo consolidado de ' + monthTitle(selectedMonth) + '</div><div class="card-subtitle">Totais dos cartões e compras apresentados pelos filtros atuais</div></div></div><div class="grid grid-4">' +
@@ -1654,12 +1740,12 @@
       body=reportSection('Posição atual da carteira','Aportes e resgates de capital são movimentos internos.',reportTable(['Investimento','Categoria','Ativo/Ticker','Aplicado','Atual','Resultado'],state.investments.map(function(item){var result=Number(item.currentValueCents||0)-Number(item.investedCents||0);return [escapeHtml(item.name),escapeHtml(item.category+' · '+item.subcategory),escapeHtml(item.ticker||item.asset||'—'),moneyFromCents(item.investedCents),moneyFromCents(item.currentValueCents),'<strong class="'+(result>=0?'green':'red')+'">'+moneyFromCents(result)+'</strong>'];})))+reportSection('Movimentações da carteira','Histórico de aportes, resgates, compras, vendas e rendimentos.',reportTable(['Data','Investimento','Tipo','Valor','Taxas/Impostos','Lucro realizado'],state.investmentMovements.map(function(movement){var investment=state.investments.find(function(item){return item.id===movement.investmentId;});return [escapeHtml(movement.date),escapeHtml(investment?investment.name:'Investimento removido'),escapeHtml(movement.type),moneyFromCents(movement.amountCents),moneyFromCents(Number(movement.feesCents||0)+Number(movement.taxCents||0)),moneyFromCents(movement.realizedProfitCents)];})))+reportSection('Histórico patrimonial','Snapshots automáticos do patrimônio líquido.',reportTable(['Data','Contas','Investimentos','Patrimônio total','Patrimônio líquido'],state.patrimonySnapshots.map(function(snapshot){return [escapeHtml(snapshot.date),moneyFromCents(snapshot.accountsCents),moneyFromCents(snapshot.investmentsCents),moneyFromCents(snapshot.totalCents),moneyFromCents(snapshot.netCents)];})));
     } else if(moduleId==='cards') {
       kpis=[['Limite total',money(cards.totalLimit),'yellow'],['Disponível',money(cards.availableLimit),cards.availableLimit>=0?'green':'red'],['Faturas',money(cards.invoiceTotal),'yellow']];
-      body=reportSection('Resumo dos cartões','Os valores são informativos e não entram no saldo previsto.',reportTable(['Cartão','Limite','Fatura','Em aberto','Disponível'],state.cards.map(function(card){var invoice=cardInvoiceTotal(card.id,selectedMonth), payment=cardInvoicePayment(card.id,selectedMonth), open=Math.max(0,invoice-Number(payment&&payment.paidAmount||0)); return [escapeHtml(card.name),money(card.limit),money(invoice),money(open),'<strong class="'+(cardAvailableLimit(card,selectedMonth)>=0?'green':'red')+'">'+money(cardAvailableLimit(card,selectedMonth))+'</strong>'];})))+reportSection('Compras da fatura','Compras que incidem nesta competência.',reportTable(['Descrição','Cartão','Categoria','Data','Valor'],cardTransactions.map(function(item){var card=state.cards.find(function(current){return current.id===item.cardId;});return [escapeHtml(item.title),escapeHtml(card?card.name:'Cartão removido'),escapeHtml(item.category),escapeHtml(item.date),money(cardBilledAmount(item))];})));
+      body=reportSection('Resumo dos cartões','Os valores são informativos e não entram no saldo previsto.',reportTable(['Cartão','Limite','Fatura','Em aberto','Disponível'],state.cards.map(function(card){var invoice=cardInvoiceTotal(card.id,selectedMonth), payment=cardInvoicePayment(card.id,selectedMonth), open=Math.max(0,invoice-Number(payment&&payment.paidAmount||0)); return [escapeHtml(card.name),money(card.limit),money(invoice),money(open),'<strong class="'+(cardAvailableLimit(card,selectedMonth)>=0?'green':'red')+'">'+money(cardAvailableLimit(card,selectedMonth))+'</strong>'];})))+reportSection('Compras da fatura','Compras que incidem nesta competência.',reportTable(['Descrição','Cartão','Categoria','Data','Valor'],cardTransactions.map(function(item){var card=state.cards.find(function(current){return current.id===item.cardId;});return [escapeHtml(item.title),escapeHtml(card?card.name:'Cartão removido'),escapeHtml(item.category),escapeHtml(item.date),money(cardBilledAmount(item,selectedMonth))];})));
     } else if(moduleId==='invoices') {
       var invoiceRows=state.cards.map(function(card){var invoice=cardInvoiceTotal(card.id,selectedMonth),payment=cardInvoicePayment(card.id,selectedMonth),paid=Number(payment&&payment.paidAmount||0),open=Math.max(0,invoice-paid),account=state.bankAccounts.find(function(current){return current.id===(payment&&payment.bankAccountId);});return {card:card,invoice:invoice,payment:payment,paid:paid,open:open,account:account};});
       kpis=[['Faturas abertas',money(sum(invoiceRows,function(row){return row.open;})),sum(invoiceRows,function(row){return row.open;})>0?'red':'green'],['Pagas',money(sum(invoiceRows,function(row){return row.paid;})),'green'],['Cartões',String(state.cards.length),'yellow']];
       body=reportSection('Faturas por cartão','Valores calculados pelas compras da competência selecionada.',reportTable(['Cartão','Vencimento','Fatura','Pago','Em aberto','Conta utilizada'],invoiceRows.map(function(row){return [escapeHtml(row.card.name),'Dia '+escapeHtml(row.card.dueDay),money(row.invoice),money(row.paid),'<strong class="'+(row.open>0?'red':'green')+'">'+money(row.open)+'</strong>',escapeHtml(row.account?row.account.name:'Não informado')];})))+
-        reportSection('Compras da competência','Compras que compõem as faturas deste mês.',reportTable(['Descrição','Cartão','Categoria','Data','Valor'],cardTransactions.map(function(item){var card=state.cards.find(function(current){return current.id===item.cardId;});return [escapeHtml(item.title),escapeHtml(card?card.name:'Cartão removido'),escapeHtml(item.category),escapeHtml(item.date),money(cardBilledAmount(item))];})));
+        reportSection('Compras da competência','Compras que compõem as faturas deste mês.',reportTable(['Descrição','Cartão','Categoria','Data','Valor'],cardTransactions.map(function(item){var card=state.cards.find(function(current){return current.id===item.cardId;});return [escapeHtml(item.title),escapeHtml(card?card.name:'Cartão removido'),escapeHtml(item.category),escapeHtml(item.date),money(cardBilledAmount(item,selectedMonth))];})));
     } else if(moduleId==='salary') {
       kpis=[['Bruto',money(salary.record.grossSalary),'yellow'],['Proventos',money(salary.earnings),'green'],['Descontos',money(salary.deductions+salary.loanDeductions),'red'],['Líquido',money(salary.net),salary.net>=0?'green':'red']];
       body=reportSection('Composição do salário','Salário vigente e itens aplicados nesta competência.',reportTable(['Item','Tipo','Modo','Valor'],(salary.record.items||[]).map(function(item){return [escapeHtml(item.name),escapeHtml(item.type),escapeHtml(item.valueMode),'<strong class="'+(item.type==='Recebimento'?'green':'red')+'">'+money(salaryItemAmount(item,salary.record.grossSalary))+'</strong>'];})));
@@ -2317,32 +2403,51 @@
   function openCardTransactionForm(t, selectedCardId) {
     var activeCards=state.cards.filter(function(card){return card.active!==false;});
     if (!activeCards.length) { toast('Cadastre ou reative um cartão primeiro.'); return openCardForm(); }
-    t = t || { id:'', cardId:selectedCardId || activeCards[0].id, title:'', amount:'', category:state.categories.card[0], date:todayBR(), billingMonthOffset:1, installments:1, recurrenceMonths:0, consumeTotalLimit:false, notes:'' };
+    t = t || { id:'', cardId:selectedCardId || activeCards[0].id, title:'', amount:'', category:state.categories.card[0], date:todayBR(), billingMonthOffset:1, installments:1, recurrenceMonths:0, consumeTotalLimit:true, notes:'' };
+    if(cardTransactionHasFinancing(t))return toast('Esta compra está vinculada a um parcelamento de fatura. Preserve as parcelas e pagamentos.');
     var selectableCards=activeCards.slice();if(t.id&&!selectableCards.some(function(card){return card.id===t.cardId;})){var historical=state.cards.find(function(card){return card.id===t.cardId;});if(historical)selectableCards.push(historical);}
-    var body = '<div class="form-grid">' + field('Descrição da compra', 'title', 'text', t.title, 'required') + field('Valor total', 'amount', 'text', t.amount ? money(t.amount).replace('R$','').trim() : '', 'required') + selectObjectField('Cartão', 'cardId', selectableCards.map(function(c){ return { value: c.id, label: c.name }; }), t.cardId) + selectField('Categoria', 'category', state.categories.card, t.category) + field('Data da compra', 'date', 'date', dateInputFromBR(t.date), 'required') + field('Mês cobrança após', 'billingMonthOffset', 'number', t.billingMonthOffset == null ? 1 : t.billingMonthOffset, 'min="0"') + field('Parcelas', 'installments', 'number', t.installments || 1, 'min="1"') + field('Recorrência meses', 'recurrenceMonths', 'number', t.recurrenceMonths || 0, 'min="0"') + '<div class="field"><label>Limite</label><select class="select" name="consumeTotalLimit"><option value="false" ' + (!t.consumeTotalLimit ? 'selected' : '') + '>Consumir parcela no limite</option><option value="true" ' + (t.consumeTotalLimit ? 'selected' : '') + '>Consumir valor total no limite</option></select></div>' + textareaField('Observação', 'notes', t.notes) + '</div>';
+    var body = '<div class="form-grid">' + field('Descrição da compra', 'title', 'text', t.title, 'required') + field('Valor total', 'amount', 'text', t.amount ? money(t.amount).replace('R$','').trim() : '', 'required') + selectObjectField('Cartão', 'cardId', selectableCards.map(function(c){ return { value: c.id, label: c.name }; }), t.cardId) + selectField('Categoria', 'category', state.categories.card, t.category) + field('Data da compra', 'date', 'date', dateInputFromBR(t.date), 'required') + field('Mês cobrança após', 'billingMonthOffset', 'number', t.billingMonthOffset == null ? 1 : t.billingMonthOffset, 'min="0" max="120"') + field('Parcelas', 'installments', 'number', t.installments || 1, 'min="1" max="600"') + field('Recorrência meses', 'recurrenceMonths', 'number', t.recurrenceMonths || 0, 'min="0" max="600"') + '<p class="form-note form-full">O valor total da compra compromete o limite do cartão. As parcelas compõem as faturas, sem debitar a conta bancária.</p>' + textareaField('Observação', 'notes', t.notes) + '</div>';
     showModal(t.id ? 'Editar compra no cartão' : 'Nova compra no cartão', 'Parcelas e recorrência são calculadas automaticamente na fatura.', body, function(fd){
-      var obj = { id: t.id || uid(), cardId: fd.get('cardId'), title: fd.get('title').trim(), amount: parseMoney(fd.get('amount')), category: fd.get('category'), date: dateBRFromInput(fd.get('date')), billingMonthOffset: Number(fd.get('billingMonthOffset') || 0), installments: Math.max(1, Number(fd.get('installments') || 1)), recurrenceMonths: Math.max(0, Number(fd.get('recurrenceMonths') || 0)), consumeTotalLimit: fd.get('consumeTotalLimit') === 'true', notes: fd.get('notes') || '' };
+      var obj = { id: t.id || uid(), cardId: fd.get('cardId'), title: fd.get('title').trim(), amount: parseMoney(fd.get('amount')), category: fd.get('category'), date: dateBRFromInput(fd.get('date')), billingMonthOffset: Number(fd.get('billingMonthOffset') || 0), installments: Math.max(1, Number(fd.get('installments') || 1)), recurrenceMonths: Math.max(0, Number(fd.get('recurrenceMonths') || 0)), consumeTotalLimit: true, notes: fd.get('notes') || '' };
       if (!obj.title || obj.amount <= 0) return toast('Informe descrição e valor maior que zero.');
+      if(!Number.isInteger(obj.installments)||obj.installments>600||!Number.isInteger(obj.billingMonthOffset)||obj.billingMonthOffset<0||obj.billingMonthOffset>120||!Number.isInteger(obj.recurrenceMonths)||obj.recurrenceMonths>600)return toast('Informe parcelas, recorrência e mês de cobrança válidos.');
       var idx = state.cardTransactions.findIndex(function(x){ return x.id === obj.id; });
       if (idx >= 0) state.cardTransactions[idx] = obj; else state.cardTransactions.push(obj);
       saveState(); closeModal(); render(); toast('Compra salva.');
     });
   }
-  function openInvoicePayment(cardId) {
+  function openInvoicePayment(cardId, forceFinancing) {
     var card = state.cards.find(function(c){ return c.id === cardId; });
     if (!card) return;
     var total = cardInvoiceTotal(cardId, selectedMonth);
-    var current = cardInvoicePayment(cardId, selectedMonth) || { paidAmount: total, mode:'Integral', installments:1, interestPercent:0, date:todayBR() };
+    var current = cardInvoicePayment(cardId, selectedMonth) || { paidAmount: 0, mode:'Integral', installments:1, interestPercent:0, date:todayBR() };
+    var initialMode=forceFinancing?'Parcelamento':(current.mode==='Parcial'?'Parcial':'Integral');
+    var principal=initialMode==='Parcelamento'?(current.financedAmount||Math.max(0,total-Number(current.paidAmount||0))):(current.paidAmount||total);
     var activeAccounts=state.bankAccounts.filter(function(item){return item.active!==false;});
-    var body = '<div class="form-grid">' + field('Valor pago', 'paidAmount', 'text', money(current.paidAmount || total).replace('R$','').trim(), 'required') + selectField('Modo', 'mode', ['Integral','Parcial','Parcelamento'], current.mode || 'Integral') + (activeAccounts.length?accountOptions(current.bankAccountId||card.bankAccountId,'Conta utilizada'):'<div class="field form-full"><span class="form-error">Cadastre uma conta bancária ativa para baixar o pagamento no saldo.</span></div>') + field('Parcelas', 'installments', 'number', current.installments || 1, 'min="1"') + field('Juros %', 'interestPercent', 'text', current.interestPercent || '0') + field('Data pagamento', 'date', 'date', dateInputFromBR(current.date), 'required') + '</div><p class="card-subtitle" style="margin-top:10px">Fatura calculada: <strong class="yellow">' + money(total) + '</strong>. O pagamento reduz o saldo da conta, mas não cria uma nova despesa no fluxo.</p>';
-    showModal('Pagar fatura', card.name + ' · ' + monthTitle(selectedMonth), body, function(fd){
-      var accountId=String(fd.get('bankAccountId')||'');if(activeAccounts.length&&!accountId)return toast('Selecione a conta utilizada no pagamento.');
-      var p = { id: current.id || uid(), cardId: cardId, month: selectedMonth, mode: fd.get('mode'), paidAmount: parseMoney(fd.get('paidAmount')), installments: Math.max(1, Number(fd.get('installments') || 1)), interestPercent: parseMoney(fd.get('interestPercent')), date: dateBRFromInput(fd.get('date')),bankAccountId:accountId };
-      state.invoicePayments = state.invoicePayments.filter(function(x){ return !(x.cardId === cardId && x.month === selectedMonth); });
-      state.invoicePayments.push(p);
-      var invoiceKey=cardId+'|'+selectedMonth;state.bankTransactions=state.bankTransactions.filter(function(item){return item.relatedInvoiceId!==invoiceKey;});if(accountId&&p.paidAmount>0)state.bankTransactions.push({id:uid(),bankAccountId:accountId,type:'Pagamento de cartão',direction:'debit',amountCents:toCents(p.paidAmount),description:'Pagamento da fatura '+card.name,transactionDate:p.date,relatedCardId:cardId,relatedInvoiceId:invoiceKey,origin:'invoice-payment',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
-      saveState(); closeModal(); render(); toast('Pagamento de fatura salvo.');
+    var body = '<div class="form-grid">' + selectField('Operação', 'mode', ['Integral','Parcial','Parcelamento'], initialMode) + field(initialMode==='Parcelamento'?'Valor a parcelar':'Valor pago', 'paidAmount', 'text', money(principal).replace('R$','').trim(), 'required') + (activeAccounts.length?accountOptions(current.bankAccountId||card.bankAccountId,'Conta utilizada no pagamento'):'<div class="field form-full" id="invoice-account-note"><span class="form-error">Cadastre uma conta bancária para registrar um pagamento efetivo.</span></div>') + field('Parcelas', 'installments', 'number', current.installments || 1, 'min="1" max="600"') + field('Juros totais (%)', 'interestPercent', 'text', current.interestPercent || '0') + field('Data', 'date', 'date', dateInputFromBR(current.date), 'required') + '</div><p class="form-note" id="invoice-financing-preview" role="status"></p>';
+    showModal('Pagamento ou parcelamento da fatura', card.name + ' · ' + monthTitle(selectedMonth), body, function(fd){
+      var mode=String(fd.get('mode'));
+      try { applyInvoiceOperation(cardId,selectedMonth,{mode:mode,amount:parseMoney(fd.get('paidAmount')),bankAccountId:String(fd.get('bankAccountId')||''),installments:Number(fd.get('installments')||1),interestPercent:mode==='Parcelamento'?invoiceInterestPercent(fd.get('interestPercent')):0,date:dateBRFromInput(fd.get('date'))}); }
+      catch(error){$('invoice-financing-preview').textContent=error.message;$('invoice-financing-preview').setAttribute('role','alert');return;}
+      saveState(); closeModal(); render(); toast(mode==='Parcelamento'?'Parcelamento salvo nas próximas faturas. Nenhum novo débito foi feito na conta.':'Pagamento de fatura salvo.');
     });
+    var modeInput=$('mode'),amountInput=$('paidAmount'),countInput=$('installments'),interestInput=$('interestPercent'),accountInput=$('bankAccountId');
+    var previousMode=initialMode;
+    function updateInvoiceForm(){
+      var financing=modeInput.value==='Parcelamento';
+      $('modal-form').querySelector('[type="submit"]').textContent=financing?'Parcelar fatura':'Registrar pagamento';
+      amountInput.closest('.field').querySelector('label').textContent=financing?'Valor a parcelar':'Valor pago';
+      if(accountInput){accountInput.disabled=financing;accountInput.required=!financing;accountInput.closest('.field').hidden=financing;}
+      if($('invoice-account-note'))$('invoice-account-note').hidden=financing;
+      countInput.closest('.field').hidden=!financing;interestInput.closest('.field').hidden=!financing;
+      countInput.disabled=!financing;interestInput.disabled=!financing;
+      var value=parseMoney(amountInput.value),count=Math.max(1,Number(countInput.value||1)),rate=0;
+      if(financing){try{rate=invoiceInterestPercent(interestInput.value);}catch(error){$('invoice-financing-preview').textContent=error.message;return;}}
+      $('invoice-financing-preview').setAttribute('role','status');
+      $('invoice-financing-preview').textContent=financing?'Total parcelado: '+money(roundMoney(value*(1+rate/100)))+' em '+count+' parcela(s), a partir de '+monthTitle(addMonthsKey(selectedMonth,1))+'. Juros informados sobre o valor total, não ao mês. As faturas ficam em aberto; o saldo da conta não muda.':'Somente o pagamento confirmado será descontado da conta selecionada. Fatura: '+money(total)+'.';
+    }
+    modeInput.onchange=function(){if(previousMode!==modeInput.value){amountInput.value=money(modeInput.value==='Parcelamento'?(current.financedAmount||Math.max(0,total-Number(current.paidAmount||0))):(current.paidAmount||total)).replace('R$','').trim();previousMode=modeInput.value;}updateInvoiceForm();};
+    amountInput.oninput=updateInvoiceForm;countInput.oninput=updateInvoiceForm;interestInput.oninput=updateInvoiceForm;updateInvoiceForm();
   }
 
   function openSalaryBaseForm() {
@@ -2643,7 +2748,7 @@
     if(action.indexOf('saving')>=0)return 'accounts';
     if(action==='new-entry'||action.indexOf('entry')>=0)return 'entries';
     if(action.indexOf('bank-')>=0||action.indexOf('account')>=0)return 'accounts';
-    if(action.indexOf('card')>=0||action==='pay-invoice')return 'cards';
+    if(action.indexOf('card')>=0||action==='pay-invoice'||action==='finance-invoice')return 'cards';
     if(action.indexOf('salary')>=0)return 'salary';
     if(action.indexOf('loan')>=0)return 'loans';
     if(action.indexOf('subscription')>=0)return 'subscriptions';
@@ -2761,8 +2866,12 @@
     }
     if (action === 'new-card-transaction') return openCardTransactionForm(null, btn.getAttribute('data-card'));
     if (action === 'edit-card-transaction') return openCardTransactionForm(state.cardTransactions.find(function(t){ return t.id === id; }));
-    if (action === 'delete-card-transaction') return confirmAction('Excluir compra', 'A compra será removida das faturas.', function(){ state.cardTransactions = state.cardTransactions.filter(function(t){ return t.id !== id; }); saveState(); render(); toast('Compra excluída.'); });
+    if (action === 'delete-card-transaction') {
+      if(cardTransactionHasFinancing(state.cardTransactions.find(function(t){return t.id===id;})))return toast('Esta compra está vinculada a um parcelamento de fatura. Preserve as parcelas e pagamentos.');
+      return confirmAction('Excluir compra', 'A compra será removida das faturas.', function(){ state.cardTransactions = state.cardTransactions.filter(function(t){ return t.id !== id; }); saveState(); render(); toast('Compra excluída.'); });
+    }
     if (action === 'pay-invoice') return openInvoicePayment(id);
+    if (action === 'finance-invoice') return openInvoicePayment(id,true);
     if (action === 'set-salary') return openSalaryBaseForm();
     if (action === 'new-salary-item') return openSalaryItemForm();
     if (action === 'edit-salary-item') { var r = salaryRecordForMonth(selectedMonth); return openSalaryItemForm((r.items || []).find(function(i){ return i.id === id; })); }
@@ -2937,6 +3046,13 @@
     monthlyMovements: function(customState, key) { var old=state; state=normalizeState(customState); var out=monthlyMovements(key); state=old; return out; },
     cardTransactionIsBilledIn: cardTransactionIsBilledIn,
     cardBilledAmount: cardBilledAmount,
+    invoiceInterestPercent: invoiceInterestPercent,
+    applyInvoiceOperation: function(customState,cardId,key,input) {
+      var old=state;
+      state=normalizeState(clone(customState));
+      try { applyInvoiceOperation(cardId,key,input); return clone(state); }
+      finally { state=old; }
+    },
     cardSummary: function(customState, key) {
       var old=state;
       state=normalizeState(customState);
@@ -2951,7 +3067,7 @@
 
   root.RBFinanceCore = Core;
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
-  if (root.document) document.addEventListener('DOMContentLoaded', init);
+  if (root.document) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
 })(typeof window !== 'undefined' ? window : globalThis);
 
 

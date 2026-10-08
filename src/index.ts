@@ -1,14 +1,7 @@
-export interface Env {
-  DB: D1Database;
-  ASSETS: Fetcher;
-  BACKUPS: R2Bucket;
-  SYNC_COORDINATOR: DurableObjectNamespace;
-  SESSION_SECRET: string;
-  TERMS_URL?: string;
-  PRIVACY_URL?: string;
-}
+import { importMobileStore, mobileRoutes } from './mobile';
+export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string };
 
-type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
+export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -40,6 +33,8 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } });
   try {
+    const mobile = await mobileRoutes(request, env, requireTenant);
+    if (mobile) return mobile;
     if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
     if (url.pathname === '/api/v1/auth/register' && request.method === 'POST') {
       const input = await body(request); const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
@@ -160,7 +155,8 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       if (!Array.isArray(profileStore.profiles) || !profileStore.sharedData || typeof profileStore.sharedData !== 'object') return json({ error: 'O arquivo deve conter os perfis e os dados compartilhados exportados pelo desktop.' }, 400);
       const serialized = JSON.stringify(profileStore); if (serialized.length > 900000) return json({ error: 'A base excede o limite permitido para importação.' }, 413);
       const now = new Date().toISOString(); const recordId = `${context.tenantId}:desktop-profile-store`;
-      await env.DB.prepare('INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id').bind(recordId, context.tenantId, 'desktop_backup', serialized, now, now).run();
+      const legacy = env.DB.prepare('INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id').bind(recordId, context.tenantId, 'desktop_backup', serialized, now, now);
+      await importMobileStore(env, context.tenantId, profileStore, legacy);
       const importedStore = profileStore as { sharedData?: unknown };
       const shared = importedStore.sharedData && typeof importedStore.sharedData === 'object' ? importedStore.sharedData as Record<string, unknown> : {};
       return json({ ok: true, tenantId: context.tenantId, recordId, importedCollections: Object.keys(shared).length, importedAt: now });
