@@ -15,7 +15,7 @@ function runtime() {
     getElementById: id => nodes[id] || null,
     querySelector: () => ({ prepend(node) { nodes[node.id] = node; } }),
     createElement: element,
-    body: { appendChild(node) { scripts.push(node); } },
+    body: { appendChild(node) { if (node.tag === 'script') scripts.push(node); } },
     addEventListener(name, fn) { (events[name] ||= []).push(fn); }
   };
   const root = { console, Storage, localStorage: new Storage(), document, URLSearchParams, AbortSignal, crypto: { randomUUID: () => 'unique-operation-id' }, location: { search: '?tenant=account-a', reload() {} }, history: { replaceState() {} }, confirm: () => true,

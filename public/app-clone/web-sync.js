@@ -5,6 +5,15 @@
   root.RBTenantStorage = true;
   var key = 'rb_gestao_financeira_profiles_v1_' + tenant.replace(/[^a-zA-Z0-9_-]/g, '');
   var draftKey = key + '_cloud_draft', version = 0, pending = null, busy = false, conflict = false, timer = null, stopped = false, recovered = false;
+  function connectionScreen(mode, detail) {
+    var overlay = document.getElementById('rb-connection-screen');
+    if (!overlay) { overlay = document.createElement('section'); overlay.id = 'rb-connection-screen'; overlay.className = 'rb-connection-screen'; overlay.role = 'status'; document.body.appendChild(overlay); }
+    var loading = mode === 'loading';
+    overlay.innerHTML = '<div class="rb-connection-card"><div class="rb-connection-mark" aria-hidden="true">' + (loading ? '<span></span><span></span><span></span>' : '↗') + '</div><span class="settings-kicker">RB GESTÃO</span><h1>' + (loading ? 'Carregando o aplicativo' : 'Falha na comunicação') + '</h1><p>' + (detail || (loading ? 'Conectando sua conta com segurança.' : 'Não foi possível comunicar com o servidor agora. Seus dados locais continuam preservados.')) + '</p>' + (loading ? '<div class="rb-connection-progress" aria-hidden="true"><i></i></div>' : '<button type="button" class="primary-btn" data-connection-retry>Tentar novamente</button>') + '</div>';
+    overlay.hidden = false;
+    var retry = overlay.querySelector('[data-connection-retry]'); if (retry) retry.onclick = function () { root.location.reload(); };
+  }
+  function hideConnectionScreen() { var overlay = document.getElementById('rb-connection-screen'); if (overlay) overlay.hidden = true; }
   function financialCount(store){var shared=store?.sharedData||{},home=shared.homeExpenses||{};return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce(function(total,key){return total+(Array.isArray(shared[key])?shared[key].length:0);},0)+['residents','bills','residentDebts'].reduce(function(total,key){return total+(Array.isArray(home[key])?home[key].length:0);},0);}
   var save = root.RBStorageService.prototype.save;
   function api(data) {
@@ -36,10 +45,11 @@
       var result = await api(sent); version = Number(result.version);
       if (pending === sent) { pending = null; localStorage.removeItem(draftKey); }
       else { pending.baseVersion = version; localStorage.setItem(draftKey, JSON.stringify(pending)); }
-      document.getElementById('rb-cloud-sync-note')?.remove();
+      document.getElementById('rb-cloud-sync-note')?.remove(); hideConnectionScreen();
     } catch (error) {
       conflict = error.status === 409;
-      note(conflict ? 'A base mudou em outro aparelho. Suas alterações locais estão preservadas; escolha reabrir a base do servidor para continuar.' : 'Não foi possível sincronizar: ' + error.message + ' As alterações locais foram preservadas.', conflict);
+      if (conflict) note('A base mudou em outro aparelho. Suas alterações locais estão preservadas; escolha reabrir a base do servidor para continuar.', true);
+      else connectionScreen('error', 'Não foi possível sincronizar com o servidor. As alterações locais continuam preservadas.');
     } finally { busy = false; }
     if (pending && !conflict && pending !== sent) void flush();
   }
@@ -57,11 +67,12 @@
         version = Number(data.version); localStorage.setItem(key, JSON.stringify(data.profileStore));
         root.dispatchEvent(new CustomEvent('rb-profile-store-updated', { detail: data.profileStore }));
       }
-    } catch (error) { note('A conexão com o site está indisponível. Os dados locais estão preservados.', false); }
+    } catch (error) { connectionScreen('error'); }
     finally { busy = false; }
     if (pending) void flush();
   }
   async function start() {
+    connectionScreen('loading');
     try { pending = JSON.parse(localStorage.getItem(draftKey) || 'null'); } catch { /* Keep any unreadable draft untouched. */ }
     try {
       var data = await api(); version = Number(data.version || 0);
@@ -78,15 +89,17 @@
       if (!pending && data.profileStore) localStorage.setItem(key, JSON.stringify(data.profileStore));
     } catch (error) {
       if (error.reason === 'tenant_mismatch' || error.status === 401) { root.top.location.href = '/gestao'; return; }
-      // Load last local base without inventing a server version.
+      connectionScreen('error');
+      return;
     }
     var script = document.createElement('script'); script.src = 'app.js';
     script.onload = function () {
+      hideConnectionScreen();
       if(recovered)note('A base do servidor foi recuperada. A cópia local anterior ficou preservada neste navegador.',false);
       if (conflict) note('Há alterações locais pendentes e uma versão diferente no servidor. A cópia local foi preservada.', true);
       void flush(); timer = setInterval(poll, 5000);
     };
-    script.onerror = function () { note('Não foi possível carregar o aplicativo. Recarregue a página.', false); };
+    script.onerror = function () { connectionScreen('error', 'Não foi possível carregar o aplicativo. Tente novamente.'); };
     document.body.appendChild(script);
   }
   root.RBCloudSync = { preparePairing: async function () {
