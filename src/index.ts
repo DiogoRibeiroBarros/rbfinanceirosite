@@ -60,7 +60,58 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     }
     if (url.pathname === '/api/v1/auth/logout' && request.method === 'POST') { const context = await requireTenant(request, env); await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=?').bind(new Date().toISOString(), context.sessionId).run(); return json({ ok: true }); }
     if (url.pathname === '/api/v1/me' && request.method === 'GET') { const context = await requireTenant(request, env); return json(context); }
-    if (url.pathname === '/api/v1/account' && request.method === 'GET') { const context = await requireTenant(request, env); const account = await env.DB.prepare('SELECT id,name,email,role,plan,plan_expires_at,status,created_at FROM users WHERE id=? AND tenant_id=?').bind(context.userId, context.tenantId).first(); return json(account || {}); }
+    if (url.pathname === '/api/v1/account' && request.method === 'GET') {
+      const context = await requireTenant(request, env);
+      const account = await env.DB.prepare('SELECT u.id,u.name,u.email,u.role,u.plan,u.plan_expires_at,u.status,u.created_at,p.phone,p.avatar_url,p.email_verified_at FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=? AND u.tenant_id=?').bind(context.userId, context.tenantId).first();
+      return json(account || {});
+    }
+    if (url.pathname === '/api/v1/account/profile' && request.method === 'PUT') {
+      const context = await requireTenant(request, env); const input = await body(request);
+      const name = String(input.name || '').trim(); const phone = String(input.phone || '').trim(); const avatarUrl = String(input.avatarUrl || '').trim();
+      if (name.length < 2 || name.length > 120) return json({ error: 'Informe um nome válido.' }, 400);
+      if (avatarUrl.length > 500) return json({ error: 'Avatar inválido.' }, 400);
+      const now = new Date().toISOString();
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET name=? WHERE id=? AND tenant_id=?').bind(name, context.userId, context.tenantId),
+        env.DB.prepare('INSERT INTO user_profiles (user_id,phone,avatar_url,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET phone=excluded.phone,avatar_url=excluded.avatar_url,updated_at=excluded.updated_at').bind(context.userId, phone || null, avatarUrl || null, now),
+        env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'account.profile.updated', JSON.stringify({ fields: ['name', 'phone', 'avatar_url'] }), now)
+      ]);
+      return json({ ok: true });
+    }
+    if (url.pathname === '/api/v1/account/password' && request.method === 'POST') {
+      const context = await requireTenant(request, env); const input = await body(request); const current = String(input.currentPassword || ''); const next = String(input.newPassword || '');
+      if (next.length < 8) return json({ error: 'A nova senha deve ter pelo menos 8 caracteres.' }, 400);
+      const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id=? AND tenant_id=?').bind(context.userId, context.tenantId).first<{ password_hash: string }>();
+      if (!row || !(await verifyPassword(current, row.password_hash))) return json({ error: 'Senha atual inválida.' }, 400);
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET password_hash=? WHERE id=? AND tenant_id=?').bind(await passwordHash(next), context.userId, context.tenantId),
+        env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND id<>? AND revoked_at IS NULL').bind(new Date().toISOString(), context.userId, context.sessionId),
+        env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'account.password.updated', '{}', new Date().toISOString())
+      ]);
+      return json({ ok: true });
+    }
+    if (url.pathname === '/api/v1/account/subscription' && request.method === 'GET') {
+      const context = await requireTenant(request, env);
+      const account = await env.DB.prepare('SELECT plan,plan_expires_at,status,created_at FROM users WHERE id=? AND tenant_id=?').bind(context.userId, context.tenantId).first();
+      const payments = await env.DB.prepare('SELECT id,plan,amount_cents,currency,status,provider,provider_reference,due_at,paid_at,receipt_url,created_at FROM subscription_payments WHERE user_id=? AND tenant_id=? ORDER BY created_at DESC LIMIT 100').bind(context.userId, context.tenantId).all();
+      return json({ subscription: account || {}, payments: payments.results });
+    }
+    if (url.pathname === '/api/v1/account/devices' && request.method === 'GET') {
+      const context = await requireTenant(request, env); const devices = await env.DB.prepare('SELECT id,name,platform,app_version,last_seen_at,revoked_at FROM devices WHERE user_id=? AND tenant_id=? ORDER BY last_seen_at DESC').bind(context.userId, context.tenantId).all();
+      const sessions = await env.DB.prepare('SELECT id,device_id,expires_at,created_at,revoked_at FROM sessions WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC').bind(context.userId).all();
+      return json({ devices: devices.results, sessions: sessions.results.map((s) => ({ ...s, current: s.id === context.sessionId })) });
+    }
+    if (url.pathname.startsWith('/api/v1/account/devices/') && request.method === 'POST') {
+      const context = await requireTenant(request, env); const deviceId = url.pathname.split('/').pop() || ''; if (!deviceId) return json({ error: 'Dispositivo inválido.' }, 400);
+      const input = await body(request); const action = String(input.action || 'revoke'); const now = new Date().toISOString();
+      const device = await env.DB.prepare('SELECT id FROM devices WHERE id=? AND user_id=? AND tenant_id=?').bind(deviceId, context.userId, context.tenantId).first(); if (!device) return json({ error: 'Dispositivo não encontrado.' }, 404);
+      if (action === 'restore') await env.DB.prepare('UPDATE devices SET revoked_at=NULL WHERE id=? AND user_id=? AND tenant_id=?').bind(deviceId, context.userId, context.tenantId).run(); else await env.DB.batch([env.DB.prepare('UPDATE devices SET revoked_at=? WHERE id=? AND user_id=? AND tenant_id=?').bind(now, deviceId, context.userId, context.tenantId), env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE device_id=? AND user_id=? AND revoked_at IS NULL').bind(now, deviceId, context.userId)]);
+      return json({ ok: true });
+    }
+    if (url.pathname.startsWith('/api/v1/account/sessions/') && request.method === 'POST') {
+      const context = await requireTenant(request, env); const sessionId = url.pathname.split('/').pop() || ''; if (!sessionId || sessionId === context.sessionId) return json({ error: 'A sessão atual deve ser encerrada pelo logout.' }, 400);
+      const result = await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL').bind(new Date().toISOString(), sessionId, context.userId).run(); return result.meta.changes ? json({ ok: true }) : json({ error: 'Sessão não encontrada.' }, 404);
+    }
     if (url.pathname === '/api/v1/tenant/summary' && request.method === 'GET') { const context = await requireTenant(request, env); const result = await env.DB.prepare('SELECT COUNT(*) AS records FROM financial_records WHERE tenant_id=?').bind(context.tenantId).first<{ records: number }>(); return json({ tenantId: context.tenantId, records: Number(result?.records || 0) }); }
     if (url.pathname === '/api/v1/records' && request.method === 'GET') { const context = await requireTenant(request, env); const kind = url.searchParams.get('kind'); const result = kind ? await env.DB.prepare('SELECT id,kind,payload_json,created_at,updated_at FROM financial_records WHERE tenant_id=? AND kind=? ORDER BY updated_at DESC').bind(context.tenantId, kind).all() : await env.DB.prepare('SELECT id,kind,payload_json,created_at,updated_at FROM financial_records WHERE tenant_id=? ORDER BY updated_at DESC').bind(context.tenantId).all(); return json({ records: result.results }); }
     if (url.pathname === '/api/v1/records' && request.method === 'POST') { const context = await requireTenant(request, env); const input = await body(request); const recordId = String(input.id || id()); const kind = String(input.kind || 'general'); const payload = JSON.stringify(input.payload ?? {}); const now = new Date().toISOString(); await env.DB.prepare('INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id').bind(recordId, context.tenantId, kind, payload, now, now).run(); return json({ ok: true, id: recordId, tenantId: context.tenantId }); }

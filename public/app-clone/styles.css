@@ -1366,3 +1366,6 @@ body[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background:#7E8D76; }
   .commercial-account-summary { grid-template-columns:1fr; }
   .commercial-account-head .commercial-plan { align-self:flex-start; }
 }
+.rb-account-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.rb-account-tabs .secondary-btn.active{background:var(--lime);color:#111}
+.rb-account-panel{padding:4px 0 12px}.rb-account-panel hr{border:0;border-top:1px solid var(--line);margin:22px 0}.rb-account-panel label{display:grid;gap:7px}.rb-account-panel label small{color:var(--muted);font-weight:400}.rb-account-panel .form-grid{align-items:end}.rb-account-panel .form-note{align-self:center}.list-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}.list-row>div{display:grid;gap:5px}.list-row span{color:var(--muted);font-size:13px}.rb-account-portal .settings-actions{display:flex;justify-content:flex-end;margin-top:10px}
