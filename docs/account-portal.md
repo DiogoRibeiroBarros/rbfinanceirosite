@@ -47,7 +47,15 @@ O botão adicional **Importar dados locais**, solicitado anteriormente, fica na 
 
 ## Migração
 
-`database/migrations/0005_account_portal.sql` cria `user_profiles` e `subscription_payments`. A migração foi validada apenas no D1 local; não foi executada no banco remoto.
+`database/migrations/0005_account_portal.sql` cria `user_profiles` e `subscription_payments`. Foi validada no D1 local e aplicada ao `rbfinanceiro-prod` após a autorização explícita de publicação. Não remove dados existentes.
+
+## Publicação
+
+- Código enviado à branch `main` de `DiogoRibeiroBarros/rbfinanceirosite`.
+- Worker de produção: `rbfinanceirosite-api`.
+- Acesso: `https://rbfinanceirosite-api.rbgestao.workers.dev/gestao`.
+- A conferência de produção identificou e corrigiu o encaminhamento de `/health`, que estava retornando o HTML da SPA.
+- A correção de publicação é a versão 0.1.2; o componente visual permanece o mesmo da versão 0.1.1 validada acima.
 
 ## Pendências para produção
 
@@ -56,4 +64,3 @@ O botão adicional **Importar dados locais**, solicitado anteriormente, fica na 
 - Configurar o provedor de pagamentos e seus segredos no Worker.
 - Criar webhook com assinatura, idempotência e atualização de `subscription_payments`/`users`.
 - Modelar organizações Business, convites e permissões por membro antes de habilitar a aba de equipe.
-- Publicar a migração e o Worker somente após autorização explícita.
