@@ -15,6 +15,23 @@
   function markWebMode() {
     document.documentElement.dataset.platform = 'web';
     hideDesktopOnlyControls();
+    var accountTitle = document.querySelector('#screen-title');
+    if (accountTitle && accountTitle.textContent.trim() === 'Minha conta') {
+      var commercial = document.querySelector('.rb-commercial-card');
+      var authToken = window.localStorage.getItem('rb_gestao_auth_token');
+      if (commercial && commercial.dataset.webAccount !== '1') {
+        commercial.dataset.webAccount = '1';
+        if (!authToken) {
+          commercial.innerHTML = '<div class="settings-heading"><div><span class="settings-kicker">CONTA RB GESTÃO</span><h2 class="card-title">Acesse sua conta online</h2><p class="card-subtitle">Entre pelo portal web para consultar usuário, plano, vencimento e dispositivos autorizados.</p></div></div><a class="lime-btn" href="/gestao" target="_top">Entrar no RB Gestão</a>';
+        } else {
+          fetch('/api/v1/account', { headers: { authorization: 'Bearer ' + authToken } }).then(function (response) { return response.ok ? response.json() : null; }).then(function (account) {
+            if (!account) return;
+            var expiry = account.plan === 'VIP' ? 'Vitalícia' : (account.plan_expires_at ? new Date(account.plan_expires_at).toLocaleDateString('pt-BR') : 'Não definida');
+            commercial.innerHTML = '<div class="settings-heading"><div><span class="settings-kicker">CONTA LOGADA</span><h2 class="card-title">' + String(account.name || '') + '</h2><p class="card-subtitle">' + String(account.email || '') + '</p></div><span class="pill green">' + String(account.plan || 'FREE') + '</span></div><div class="grid grid-3"><div><small>Status</small><strong>' + String(account.status || 'active') + '</strong></div><div><small>Plano</small><strong>' + String(account.plan || 'FREE') + '</strong></div><div><small>Vencimento</small><strong>' + expiry + '</strong></div></div>';
+          }).catch(function () {});
+        }
+      }
+    }
     var screenTitle = document.querySelector('#screen-title');
     if (screenTitle && screenTitle.textContent.trim() === 'Minha conta' && !document.querySelector('#rb-web-account-plan')) {
       fetch('/api/v1/account', { headers: { authorization: 'Bearer ' + window.localStorage.getItem('rb_gestao_auth_token') } }).then(function (response) { return response.ok ? response.json() : null; }).then(function (account) {
