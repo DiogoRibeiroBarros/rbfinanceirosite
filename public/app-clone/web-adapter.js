@@ -27,7 +27,13 @@
           fetch('/api/v1/account', { headers: { authorization: 'Bearer ' + authToken } }).then(function (response) { return response.ok ? response.json() : null; }).then(function (account) {
             if (!account) return;
             var expiry = account.plan === 'VIP' ? 'Vitalícia' : (account.plan_expires_at ? new Date(account.plan_expires_at).toLocaleDateString('pt-BR') : 'Não definida');
-            commercial.innerHTML = '<div class="settings-heading"><div><span class="settings-kicker">CONTA LOGADA</span><h2 class="card-title">' + String(account.name || '') + '</h2><p class="card-subtitle">' + String(account.email || '') + '</p></div><span class="pill green">' + String(account.plan || 'FREE') + '</span></div><div class="grid grid-3"><div><small>Status</small><strong>' + String(account.status || 'active') + '</strong></div><div><small>Plano</small><strong>' + String(account.plan || 'FREE') + '</strong></div><div><small>Vencimento</small><strong>' + expiry + '</strong></div></div>';
+            commercial.innerHTML = '<div class="settings-heading"><div><span class="settings-kicker">CONTA LOGADA</span><h2 class="card-title">' + String(account.name || '') + '</h2><p class="card-subtitle">' + String(account.email || '') + '</p></div><span class="pill green">' + String(account.plan || 'FREE') + '</span></div><div class="grid grid-3"><div><small>Status</small><strong>' + String(account.status || 'active') + '</strong></div><div><small>Plano</small><strong>' + String(account.plan || 'FREE') + '</strong></div><div><small>Vencimento</small><strong>' + expiry + '</strong></div></div><div class="settings-actions"><button type="button" class="secondary-btn" id="rb-web-account-logout">Sair da conta</button></div>';
+            var logout = commercial.querySelector('#rb-web-account-logout');
+            if (logout) logout.onclick = async function () {
+              await fetch('/api/v1/auth/logout', { method: 'POST', headers: { authorization: 'Bearer ' + authToken } }).catch(function () {});
+              window.localStorage.removeItem('rb_gestao_auth_token');
+              window.top.location.href = '/gestao';
+            };
           }).catch(function () {});
         }
       }
