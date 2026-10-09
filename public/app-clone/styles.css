@@ -200,6 +200,8 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .pill.green { background: rgba(86,210,111,.16); color: #A6F0B5 !important; }
 .pill.yellow { background: rgba(247,211,106,.16); color: var(--yellow) !important; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.bills-page > .grid { margin-top: 24px; }
+.bills-page > .bills-list-panel { margin-top: 24px; }
 .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .search, .select, .input, .textarea {
   width: 100%;
