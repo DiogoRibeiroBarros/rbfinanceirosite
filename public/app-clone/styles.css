@@ -202,6 +202,8 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .bills-page > .grid { margin-top: 24px; }
 .bills-page > .bills-list-panel { margin-top: 24px; }
+.store-credit-page > .grid { margin-top: 24px; }
+.store-credit-page > .store-credit-list-panel { margin-top: 24px; }
 .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .search, .select, .input, .textarea {
   width: 100%;
