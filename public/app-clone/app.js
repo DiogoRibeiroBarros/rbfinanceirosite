@@ -20,6 +20,8 @@
     { id: 'investments', title: 'Investimentos', subtitle: 'Carteira, rentabilidade, aportes e resgates', icon: '📈' },
     { id: 'cards', title: 'Cartões', subtitle: 'Cartões, compras e faturas sem impacto no saldo financeiro', icon: '💳' },
     { id: 'invoices', title: 'Faturas', subtitle: 'Faturas abertas, pagamentos e vencimentos', icon: '📄' },
+    { id: 'store-credit', title: 'Crediários', subtitle: 'Compras parceladas em lojas e parcelas a vencer', icon: '🛍️' },
+    { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e preparação para DDA', icon: '🧾' },
     { id: 'salary', title: 'Salário', subtitle: 'Salário bruto, proventos, descontos e líquido', icon: '💵' },
     { id: 'loans', title: 'Empréstimos', subtitle: 'Controle de parcelas a pagar e a receber', icon: '🏦' },
     { id: 'subscriptions', title: 'Assinaturas', subtitle: 'Aplicativos, jogos, streaming e recorrências', icon: '🔄' },
@@ -236,6 +238,8 @@
       cards: [],
       cardTransactions: [],
       invoicePayments: [],
+      storeCredits: [],
+      bills: [],
       financialInstitutions: builtInInstitutions.map(function(item,index){return normalizeInstitution(item,index);}),
       bankAccounts: [],
       bankTransactions: [],
@@ -266,9 +270,11 @@
       });
     }
     base.categoryColors = ensureCategoryColors(base.categories, next.categoryColors);
-    ['entries','cards','cardTransactions','invoicePayments','financialInstitutions','bankAccounts','bankTransactions','savingsBoxes','savingsMovements','investments','investmentMovements','patrimonySnapshots','loans','subscriptions','salaryRecords'].forEach(function (k) {
+    ['entries','cards','cardTransactions','invoicePayments','storeCredits','bills','financialInstitutions','bankAccounts','bankTransactions','savingsBoxes','savingsMovements','investments','investmentMovements','patrimonySnapshots','loans','subscriptions','salaryRecords'].forEach(function (k) {
       if (!Array.isArray(base[k])) base[k] = [];
     });
+    base.storeCredits=base.storeCredits.map(function(item){return Object.assign({},item,{id:String(item.id||uid()),storeName:String(item.storeName||item.store||'Loja'),description:String(item.description||''),totalCents:Math.max(0,Number.isInteger(item.totalCents)?item.totalCents:toCents(item.total||0)),installments:Math.max(1,Math.min(600,Number(item.installments||1))),paidInstallments:Math.max(0,Math.min(Number(item.installments||1),Number(item.paidInstallments||0))),startDate:String(item.startDate||item.date||todayBR()),firstDueDate:String(item.firstDueDate||item.dueDate||item.startDate||todayBR()),notes:String(item.notes||''),createdAt:item.createdAt||new Date().toISOString(),updatedAt:item.updatedAt||item.createdAt||new Date().toISOString()});});
+    base.bills=base.bills.map(function(item){var status=['Pendente','Pago','Cancelado'].indexOf(item.status)>=0?item.status:'Pendente';return Object.assign({},item,{id:String(item.id||uid()),payee:String(item.payee||item.beneficiary||'Beneficiário'),description:String(item.description||''),amountCents:Math.max(0,Number.isInteger(item.amountCents)?item.amountCents:toCents(item.amount||0)),dueDate:String(item.dueDate||todayBR()),status:status,recurrence:String(item.recurrence||'Avulso'),barcode:String(item.barcode||''),digitableLine:String(item.digitableLine||''),ddaStatus:String(item.ddaStatus||'manual'),source:String(item.source||'manual'),notes:String(item.notes||''),paidAt:String(item.paidAt||''),createdAt:item.createdAt||new Date().toISOString(),updatedAt:item.updatedAt||item.createdAt||new Date().toISOString()});});
     base.investmentCategories={};
     Object.keys(defaultInvestmentCategories).forEach(function(group){base.investmentCategories[group]=next.investmentCategories&&Array.isArray(next.investmentCategories[group])?next.investmentCategories[group].map(String).filter(Boolean):clone(defaultInvestmentCategories[group]);});
     if(next.investmentCategories)Object.keys(next.investmentCategories).forEach(function(group){if(!base.investmentCategories[group]&&Array.isArray(next.investmentCategories[group]))base.investmentCategories[group]=next.investmentCategories[group].map(String).filter(Boolean);});
@@ -1248,7 +1254,7 @@
     var screen = screens.find(function(s){ return s.id === activeScreen; }) || screens[0];
     $('screen-title').textContent = screen.pageTitle || screen.title;
     $('screen-subtitle').textContent = screen.subtitle;
-    var monthHidden = ['account','settings','help','institutions','categories','subscriptions'].indexOf(activeScreen) >= 0;
+    var monthHidden = ['account','settings','help','institutions','categories','subscriptions','store-credit','bills'].indexOf(activeScreen) >= 0;
     ['prev-month','month-label','next-month'].forEach(function(id){ var control=$(id); if(control) control.hidden=monthHidden; });
     $('month-label').textContent = monthTitle(selectedMonth);
     var html = renderActiveScreenHtml();
@@ -1265,6 +1271,8 @@
     if (activeScreen === 'investments') html = renderInvestments();
     if (activeScreen === 'cards') html = renderCardsManaged();
     if (activeScreen === 'invoices') html = renderInvoices();
+    if (activeScreen === 'store-credit') html = renderStoreCredits();
+    if (activeScreen === 'bills') html = renderBills();
     if (activeScreen === 'salary') html = renderSalary();
     if (activeScreen === 'loans') html = renderLoans();
     if (activeScreen === 'subscriptions') html = renderSubscriptions();
@@ -1414,8 +1422,47 @@
     return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="invoices">Relatório PDF</button></div></div><div class="grid grid-3">'+metricCard('Faturas abertas',money(openTotal),openTotal?'red':'green',monthTitle(selectedMonth))+metricCard('Cartões com fatura',String(rows.filter(function(item){return item.total>0||item.payment.financedAmount>0;}).length),'yellow')+metricCard('Faturas pagas',money(sum(rows,function(item){return item.paid;})),'green')+'</div><div class="card invoices-panel"><div class="card-header"><div><div class="card-title">Faturas de '+monthTitle(selectedMonth)+'</div><div class="card-subtitle">Parcelar mantém as próximas faturas em aberto. Apenas pagar desconta da conta.</div></div></div><div class="list">'+(rows.length?list:empty('📄','Nenhuma fatura','Cadastre cartões e compras para acompanhar as faturas.'))+'</div></div>';
   }
 
+  function storeCreditNextDue(item) {
+    var next = Math.min(Number(item.installments || 1), Number(item.paidInstallments || 0) + 1);
+    return formatDateBR(addMonthsDate(parseDateBR(item.firstDueDate), next - 1));
+  }
+  function renderStoreCredits() {
+    var items = state.storeCredits.slice().sort(function(a,b){ return parseDateBR(storeCreditNextDue(a)) - parseDateBR(storeCreditNextDue(b)); });
+    var open = items.filter(function(item){ return Number(item.paidInstallments || 0) < Number(item.installments || 1); });
+    var openTotal = open.reduce(function(sum,item){ var total=Number(item.totalCents||0), paid=Number(item.paidInstallments||0), parts=Math.max(1,Number(item.installments||1)); return sum + Math.max(0,total-Math.round(total*paid/parts)); },0);
+    var rows = items.map(function(item){
+      var installments = Math.max(1,Number(item.installments||1)), paid = Math.min(installments,Number(item.paidInstallments||0));
+      var parcel = Math.round(Number(item.totalCents||0) / installments), done = paid >= installments;
+      return '<div class="item"><div class="item-main"><div class="item-title">'+escapeHtml(item.storeName)+(item.description?' · '+escapeHtml(item.description):'')+'</div><div class="item-subtitle">'+paid+'/'+installments+' parcela(s) · próxima '+(done?'quitada':escapeHtml(storeCreditNextDue(item)))+(item.notes?' · '+escapeHtml(item.notes):'')+'</div></div><div><strong class="'+(done?'green':'yellow')+'">'+moneyFromCents(parcel)+'/mês</strong><div class="row wrap" style="margin-top:6px"><button class="secondary-btn" data-action="toggle-store-credit" data-id="'+item.id+'">'+(done?'Reabrir parcela':'Registrar parcela')+'</button><button class="secondary-btn" data-action="edit-store-credit" data-id="'+item.id+'">Editar</button><button class="danger-btn" data-action="delete-store-credit" data-id="'+item.id+'">Excluir</button></div></div></div>';
+    }).join('');
+    return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="store-credit">Relatório PDF</button></div><div class="toolbar-right"><button class="primary-btn" data-action="new-store-credit">+ Novo crediário</button></div></div><div class="grid grid-3">'+metricCard('Crediários ativos',String(open.length),open.length?'yellow':'green','Contratos com parcelas em aberto')+metricCard('Saldo parcelado',moneyFromCents(openTotal),openTotal?'red':'green','Estimativa ainda a pagar')+metricCard('Parcelas quitadas',String(items.reduce(function(sum,item){return sum+Number(item.paidInstallments||0);},0)),'green')+'</div><div class="card"><div class="card-header"><div><div class="card-title">Compras parceladas em lojas</div><div class="card-subtitle">Registrar parcela apenas acompanha o crediário; não movimenta automaticamente o saldo da conta.</div></div></div><div class="list">'+(rows||empty('🛍️','Nenhum crediário','Cadastre uma compra parcelada de loja para acompanhar as parcelas.'))+'</div></div>';
+  }
+  function renderBills() {
+    var today = parseDateBR(todayBR());
+    var items = state.bills.slice().sort(function(a,b){ return parseDateBR(a.dueDate)-parseDateBR(b.dueDate); });
+    var pending = items.filter(function(item){return item.status==='Pendente';}), overdue = pending.filter(function(item){return parseDateBR(item.dueDate)<today;});
+    var pendingTotal = pending.reduce(function(sum,item){return sum+Number(item.amountCents||0);},0);
+    var rows = items.map(function(item){
+      var late=item.status==='Pendente'&&parseDateBR(item.dueDate)<today, status=item.status==='Pago'?'Pago':(item.status==='Cancelado'?'Cancelado':(late?'Atrasado':'Pendente'));
+      var statusCls=status==='Pago'?'green':(status==='Atrasado'?'red':'yellow');
+      return '<div class="item"><div class="item-main"><div class="item-title">'+escapeHtml(item.payee)+(item.description?' · '+escapeHtml(item.description):'')+'</div><div class="item-subtitle">Vencimento '+escapeHtml(item.dueDate)+' · '+escapeHtml(item.recurrence)+(item.digitableLine?' · linha digitável cadastrada':'')+' · <span class="'+statusCls+'">'+status+'</span></div></div><div><strong class="'+(status==='Pago'?'green':'red')+'">'+moneyFromCents(item.amountCents)+'</strong><div class="row wrap" style="margin-top:6px"><button class="secondary-btn" data-action="toggle-bill" data-id="'+item.id+'">'+(item.status==='Pago'?'Reabrir':'Marcar pago')+'</button><button class="secondary-btn" data-action="edit-bill" data-id="'+item.id+'">Editar</button><button class="danger-btn" data-action="delete-bill" data-id="'+item.id+'">Excluir</button></div></div></div>';
+    }).join('');
+    return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="bills">Relatório PDF</button><button class="secondary-btn" data-action="dda-placeholder">Importar DDA <span class="pill muted">em breve</span></button></div><div class="toolbar-right"><button class="primary-btn" data-action="new-bill">+ Novo boleto</button></div></div><div class="grid grid-4">'+metricCard('Boletos pendentes',String(pending.length),pending.length?'yellow':'green')+metricCard('Em aberto',moneyFromCents(pendingTotal),pendingTotal?'red':'green')+metricCard('Atrasados',String(overdue.length),overdue.length?'red':'green')+metricCard('Pagos',String(items.filter(function(item){return item.status==='Pago';}).length),'green')+'</div><div class="card dda-card"><div class="card-header"><div><div class="card-title">Preparação para DDA</div><div class="card-subtitle">Os campos de beneficiário, vencimento, valor e linha digitável já estão prontos para receber boletos apresentados pelo banco. A conexão DDA será ativada quando o banco/API estiver configurado.</div></div><span class="pill yellow">DDA preparado</span></div></div><div class="card"><div class="card-header"><div><div class="card-title">Boletos cadastrados</div><div class="card-subtitle">Marcar como pago não debita automaticamente nenhuma conta bancária.</div></div></div><div class="list">'+(rows||empty('🧾','Nenhum boleto','Cadastre contas e boletos para acompanhar vencimentos.'))+'</div></div>';
+  }
+
+  function openStoreCreditForm(existing) {
+    existing=existing||{};
+    var body='<div class="form-grid">'+field('Loja','storeCreditStore','text',existing.storeName||'','required maxlength="80"')+field('Valor total','storeCreditTotal','text',existing.totalCents?(Number(existing.totalCents)/100).toFixed(2).replace('.',','):'','required inputmode="decimal"')+field('Quantidade de parcelas','storeCreditInstallments','number',existing.installments||1,'required min="1" max="600"')+field('Data da compra','storeCreditStartDate','date',existing.startDate?dateInputFromBR(existing.startDate):dateInputFromBR(todayBR()),'required')+field('Primeiro vencimento','storeCreditFirstDueDate','date',existing.firstDueDate?dateInputFromBR(existing.firstDueDate):dateInputFromBR(todayBR()),'required')+field('Descrição (opcional)','storeCreditDescription','text',existing.description||'','maxlength="120"')+textareaField('Observações','storeCreditNotes',existing.notes||'')+'</div>';
+    showModal(existing.id?'Editar crediário':'Novo crediário','Controle parcelas de compras feitas em lojas.',body,function(fd){var store=String(fd.get('storeCreditStore')||'').trim(),total=toCents(fd.get('storeCreditTotal')),installments=Math.max(1,Math.min(600,Number(fd.get('storeCreditInstallments')||1)));if(!store||total<=0)return toast('Informe a loja e um valor total maior que zero.');var item=existing.id?state.storeCredits.find(function(x){return x.id===existing.id;}):{id:uid(),paidInstallments:0,createdAt:new Date().toISOString()};if(!item)return;Object.assign(item,{storeName:store,totalCents:total,installments:installments,startDate:dateBRFromInput(fd.get('storeCreditStartDate')),firstDueDate:dateBRFromInput(fd.get('storeCreditFirstDueDate')),description:String(fd.get('storeCreditDescription')||'').trim(),notes:String(fd.get('storeCreditNotes')||'').trim(),updatedAt:new Date().toISOString()});if(!existing.id)state.storeCredits.push(item);saveState();closeModal();render();toast(existing.id?'Crediário atualizado.':'Crediário cadastrado.');},'small');
+  }
+  function openBillForm(existing) {
+    existing=existing||{};
+    var body='<div class="form-grid">'+field('Beneficiário','billPayee','text',existing.payee||'','required maxlength="100"')+field('Valor','billAmount','text',existing.amountCents?(Number(existing.amountCents)/100).toFixed(2).replace('.',','):'','required inputmode="decimal"')+field('Vencimento','billDueDate','date',existing.dueDate?dateInputFromBR(existing.dueDate):dateInputFromBR(todayBR()),'required')+selectField('Recorrência','billRecurrence',['Avulso','Mensal','Anual'],existing.recurrence||'Avulso')+field('Código de barras (opcional)','billBarcode','text',existing.barcode||'','maxlength="60"')+field('Linha digitável (opcional)','billDigitableLine','text',existing.digitableLine||'','maxlength="60"')+field('Descrição (opcional)','billDescription','text',existing.description||'','maxlength="120"')+textareaField('Observações','billNotes',existing.notes||'')+'</div><p class="form-note">A linha digitável será usada futuramente para conciliação DDA. Neste momento o boleto é apenas um registro local.</p>';
+    showModal(existing.id?'Editar boleto':'Novo boleto','Cadastre o compromisso sem debitar automaticamente uma conta.',body,function(fd){var payee=String(fd.get('billPayee')||'').trim(),amount=toCents(fd.get('billAmount'));if(!payee||amount<=0)return toast('Informe o beneficiário e um valor maior que zero.');var item=existing.id?state.bills.find(function(x){return x.id===existing.id;}):{id:uid(),status:'Pendente',source:'manual',ddaStatus:'manual',createdAt:new Date().toISOString()};if(!item)return;Object.assign(item,{payee:payee,amountCents:amount,dueDate:dateBRFromInput(fd.get('billDueDate')),recurrence:String(fd.get('billRecurrence')||'Avulso'),barcode:String(fd.get('billBarcode')||'').trim(),digitableLine:String(fd.get('billDigitableLine')||'').trim(),description:String(fd.get('billDescription')||'').trim(),notes:String(fd.get('billNotes')||'').trim(),updatedAt:new Date().toISOString()});saveState();closeModal();render();toast(existing.id?'Boleto atualizado.':'Boleto cadastrado.');},'small');
+  }
+
   function renderReports() {
-    var reportModules=['dashboard','accounts','investments','entries','cards','invoices','salary','loans','subscriptions','home-expenses','categories','institutions','reports','settings','help'];
+    var reportModules=['dashboard','accounts','investments','entries','cards','invoices','store-credit','bills','salary','loans','subscriptions','home-expenses','categories','institutions','reports','settings','help'];
     var cards=reportModules.map(function(moduleId){
       var screen=screens.find(function(item){return item.id===moduleId;});
       var title=screen?(screen.pageTitle||screen.title):'Relatório';
@@ -2163,7 +2210,7 @@
 
   function profileRecordCount(profile) {
     var data = normalizeState(profileStore && profileStore.sharedData || state);
-    return data.entries.length + data.cards.length + data.cardTransactions.length + data.invoicePayments.length + data.financialInstitutions.length + data.bankAccounts.length + data.bankTransactions.length + data.savingsBoxes.length + data.savingsMovements.length + data.investments.length + data.investmentMovements.length + data.loans.length + data.subscriptions.length + data.salaryRecords.length + data.homeExpenses.residents.length + data.homeExpenses.bills.length + data.homeExpenses.residentDebts.length;
+    return data.entries.length + data.cards.length + data.cardTransactions.length + data.invoicePayments.length + data.storeCredits.length + data.bills.length + data.financialInstitutions.length + data.bankAccounts.length + data.bankTransactions.length + data.savingsBoxes.length + data.savingsMovements.length + data.investments.length + data.investmentMovements.length + data.loans.length + data.subscriptions.length + data.salaryRecords.length + data.homeExpenses.residents.length + data.homeExpenses.bills.length + data.homeExpenses.residentDebts.length;
   }
   function openProfilesModal(startup) {
     if(startup) profileSelectionRequired=true;
@@ -2872,6 +2919,15 @@
     }
     if (action === 'pay-invoice') return openInvoicePayment(id);
     if (action === 'finance-invoice') return openInvoicePayment(id,true);
+    if (action === 'new-store-credit') return openStoreCreditForm();
+    if (action === 'edit-store-credit') return openStoreCreditForm(state.storeCredits.find(function(item){return item.id===id;}));
+    if (action === 'toggle-store-credit') { var credit=state.storeCredits.find(function(item){return item.id===id;}); if(credit){var totalParts=Math.max(1,Number(credit.installments||1));credit.paidInstallments=Number(credit.paidInstallments||0)>=totalParts?totalParts-1:Number(credit.paidInstallments||0)+1;credit.updatedAt=new Date().toISOString();saveState();render();toast(credit.paidInstallments>=totalParts?'Crediário quitado.':'Parcela registrada.');} return; }
+    if (action === 'delete-store-credit') return confirmAction('Excluir crediário','O contrato e seu acompanhamento de parcelas serão removidos, sem afetar outros lançamentos.',function(){state.storeCredits=state.storeCredits.filter(function(item){return item.id!==id;});saveState();render();toast('Crediário excluído.');});
+    if (action === 'new-bill') return openBillForm();
+    if (action === 'edit-bill') return openBillForm(state.bills.find(function(item){return item.id===id;}));
+    if (action === 'toggle-bill') { var registeredBill=state.bills.find(function(item){return item.id===id;}); if(registeredBill){registeredBill.status=registeredBill.status==='Pago'?'Pendente':'Pago';registeredBill.paidAt=registeredBill.status==='Pago'?todayBR():'';registeredBill.updatedAt=new Date().toISOString();saveState();render();toast(registeredBill.status==='Pago'?'Boleto marcado como pago.':'Boleto reaberto.');} return; }
+    if (action === 'delete-bill') return confirmAction('Excluir boleto','O registro será removido sem movimentar contas bancárias.',function(){state.bills=state.bills.filter(function(item){return item.id!==id;});saveState();render();toast('Boleto excluído.');});
+    if (action === 'dda-placeholder') return toast('A importação DDA ficará disponível após conectar o banco/API. Os campos do boleto já estão preparados.');
     if (action === 'set-salary') return openSalaryBaseForm();
     if (action === 'new-salary-item') return openSalaryItemForm();
     if (action === 'edit-salary-item') { var r = salaryRecordForMonth(selectedMonth); return openSalaryItemForm((r.items || []).find(function(i){ return i.id === id; })); }
