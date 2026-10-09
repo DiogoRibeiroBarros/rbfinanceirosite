@@ -26,3 +26,4 @@
   .rb-commercial-card .commercial-account-head { display:grid; grid-template-columns:44px minmax(0,1fr); align-items:center; gap:14px; }
   .rb-commercial-card .commercial-plan { grid-column:2; margin:2px 0 0; justify-self:start; }
 }
+.rb-pix-qr{display:block;width:220px;height:220px;margin:18px auto;border-radius:12px;background:#fff;padding:10px;object-fit:contain}

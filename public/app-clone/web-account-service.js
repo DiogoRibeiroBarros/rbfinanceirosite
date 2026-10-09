@@ -129,12 +129,14 @@
     html += '<button type="button" class="primary-btn" data-checkout>Consultar assinatura PRO</button><p class="commercial-form-error" role="alert" hidden></p>';
     var view = modal('Meu plano e pagamentos', html);
     view.querySelector('[data-checkout]').onclick = async function () {
+      var button=view.querySelector('[data-checkout]'); button.disabled=true;
       try {
         var result = await request('/api/v1/account/checkout', { plan: 'PRO' });
-        var destination = new URL(result.url);
-        if (destination.protocol !== 'https:') throw new Error('URL de pagamento inválida.');
-        root.top.location.href = destination.href;
-      } catch (error) { formError(view.querySelector('[role="alert"]'), error); }
+        var qr = /^[A-Za-z0-9+/=\s]+$/.test(String(result.qrCodeBase64||'')) ? '<img class="rb-pix-qr" alt="QR Code Pix" src="data:image/png;base64,'+esc(result.qrCodeBase64)+'">' : '';
+        var code=esc(result.qrCode||'');
+        view.querySelector('.rb-account-dialog-body').innerHTML='<h3>Pix gerado</h3><p>Escaneie o QR Code ou copie o código Pix. A licença será renovada automaticamente após a confirmação do Mercado Pago.</p>'+qr+(code?'<label>Copia e cola<input class="input" readonly value="'+code+'"></label>':'')+'<p role="status" class="commercial-form-error">Aguardando confirmação do pagamento…</p><button type="button" class="secondary-btn" data-close>Fechar</button>';
+        view.querySelector('[data-close]').onclick=function(){view.close();};
+      } catch (error) { formError(view.querySelector('[role="alert"]'), error); button.disabled=false; }
     };
   }
   function importData() {

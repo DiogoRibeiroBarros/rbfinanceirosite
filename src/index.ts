@@ -1,5 +1,5 @@
 import { importMobileStore, mobileRoutes } from './mobile';
-export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string };
+export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string };
 
 export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
@@ -15,6 +15,10 @@ const passwordHash = async (password: string, salt = crypto.randomUUID().replace
   return `pbkdf2$${salt}$${[...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 };
 const verifyPassword = async (password: string, stored: string) => { const [, salt, expected] = stored.split('$'); return !!salt && !!expected && (await passwordHash(password, salt)).split('$')[2] === expected; };
+const hmacHex = async (secret: string, message: string) => { const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)))].map((b) => b.toString(16).padStart(2, '0')).join(''); };
+const safeEqual = (a: string, b: string) => { if (a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0; };
+const mercadoPagoPrices = (env: Env) => { try { const value = JSON.parse(String(env.MP_PLAN_PRICES_JSON || '{}')) as Record<string, unknown>; return { PRO: Number(value.PRO || 0), BUSINESS: Number(value.BUSINESS || 0) }; } catch { return { PRO: 0, BUSINESS: 0 }; } };
+const mercadoPagoSignatureValid = async (request: Request, secret: string, dataId: string) => { const signature = request.headers.get('x-signature') || ''; const requestId = request.headers.get('x-request-id') || ''; const parts = Object.fromEntries(signature.split(',').map((item) => item.trim().split('=').map(String)).filter((item) => item.length === 2)); const timestamp = String(parts.ts || ''); const received = String(parts.v1 || ''); if (!timestamp || !received || !requestId || !dataId || Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60 * 1000) return false; const manifest = `id:${dataId};request-id:${requestId};ts:${timestamp};`; return safeEqual(await hmacHex(secret, manifest), received); };
 const body = async (request: Request) => await request.json().catch(() => ({})) as Record<string, unknown>;
 const sessionResponse = (token: string, context: { userId: string; tenantId: string; role: string }) => json({ token, user: context });
 async function tenantContext(request: Request, env: Env): Promise<TenantContext | null> {
@@ -59,6 +63,34 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     const mobile = await mobileRoutes(request, env, requireTenant);
     if (mobile) return mobile;
     if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
+    if (url.pathname === '/api/v1/payments/mercadopago/webhook' && request.method === 'POST') {
+      const input = await body(request); const dataId = url.searchParams.get('data.id') || String((input.data as Record<string, unknown> | undefined)?.id || '');
+      if (!env.MP_ACCESS_TOKEN || !env.MP_WEBHOOK_SECRET) return json({ error: 'Mercado Pago ainda não configurado.' }, 503);
+      if (!await mercadoPagoSignatureValid(request, env.MP_WEBHOOK_SECRET, dataId)) return json({ error: 'Assinatura de webhook inválida.' }, 401);
+      if (String(input.type || input.topic || '') !== 'payment' || !dataId) return json({ ok: true });
+      const paymentResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`, { headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}` } });
+      if (!paymentResponse.ok) return json({ error: 'Não foi possível consultar o pagamento.' }, 502);
+      const payment = await paymentResponse.json() as { id?: number; status?: string; transaction_amount?: number; external_reference?: string; date_approved?: string; money_release_date?: string };
+      const reference = String(payment.external_reference || '');
+      const record = await env.DB.prepare('SELECT id,tenant_id,user_id,plan,amount_cents,status FROM subscription_payments WHERE id=? AND provider=?').bind(reference, 'mercadopago').first<{ id: string; tenant_id: string; user_id: string; plan: string; amount_cents: number; status: string }>();
+      if (!record) return json({ ok: true });
+      const amountCents = Math.round(Number(payment.transaction_amount || 0) * 100);
+      if (amountCents !== Number(record.amount_cents)) return json({ error: 'Valor do pagamento não confere.' }, 400);
+      const now = new Date().toISOString();
+      if (payment.status === 'approved' && record.status !== 'paid') {
+        const current = await env.DB.prepare('SELECT plan_expires_at FROM users WHERE id=? AND tenant_id=?').bind(record.user_id, record.tenant_id).first<{ plan_expires_at: string | null }>();
+        const currentExpiry = current?.plan_expires_at && Date.parse(current.plan_expires_at) > Date.now() ? Date.parse(current.plan_expires_at) : Date.now();
+        const nextExpiry = new Date(currentExpiry + 30 * 86400000).toISOString();
+        await env.DB.batch([
+          env.DB.prepare('UPDATE subscription_payments SET status=?,paid_at=?,updated_at=? WHERE id=? AND status<>?').bind('paid', payment.date_approved || now, now, record.id, 'paid'),
+          env.DB.prepare('UPDATE users SET plan=?,plan_expires_at=?,status=? WHERE id=? AND tenant_id=?').bind(record.plan, nextExpiry, 'active', record.user_id, record.tenant_id),
+          env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), record.tenant_id, record.user_id, 'subscription.pix.approved', JSON.stringify({ paymentId: dataId, plan: record.plan, expiresAt: nextExpiry }), now)
+        ]);
+      } else if (payment.status && ['rejected', 'cancelled', 'refunded', 'charged_back'].includes(payment.status) && record.status !== 'paid') {
+        await env.DB.prepare('UPDATE subscription_payments SET status=?,updated_at=? WHERE id=? AND status<>?').bind(payment.status, now, record.id, 'paid').run();
+      }
+      return json({ ok: true });
+    }
     if (url.pathname === '/api/v1/auth/register' && request.method === 'POST') {
       const input = await body(request); const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
       if (name.length < 2 || !email.includes('@') || password.length < 8) return json({ error: 'Nome, e-mail e senha de pelo menos 8 caracteres são obrigatórios.' }, 400);
@@ -109,8 +141,20 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       return json({ error: 'O envio de verificação por e-mail ainda não está configurado.' }, 503);
     }
     if (url.pathname === '/api/v1/account/checkout' && request.method === 'POST') {
-      await requireTenant(request, env);
-      return json({ error: 'Checkout ainda não configurado. Solicite a licença pelo atendimento RB Gestão.' }, 503);
+      const context = await requireTenant(request, env); const input = await body(request); const plan = adminPlan(input.plan);
+      if (!plan || !['PRO', 'BUSINESS'].includes(plan)) return json({ error: 'Escolha um plano PRO ou BUSINESS.' }, 400);
+      const selectedPlan = plan as 'PRO' | 'BUSINESS';
+      if (!env.MP_ACCESS_TOKEN) return json({ error: 'Mercado Pago ainda não está configurado no servidor.' }, 503);
+      const amount = mercadoPagoPrices(env)[selectedPlan]; if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'O valor deste plano ainda não foi configurado.' }, 503);
+      const paymentId = id(); const now = new Date().toISOString(); const dueAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); const reference = paymentId;
+      await env.DB.prepare('INSERT INTO subscription_payments (id,tenant_id,user_id,plan,amount_cents,currency,status,provider,due_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(paymentId, context.tenantId, context.userId, selectedPlan, Math.round(amount * 100), 'BRL', 'pending', 'mercadopago', dueAt, now, now).run();
+      const notificationUrl = env.MP_NOTIFICATION_URL || `${url.origin}/api/v1/payments/mercadopago/webhook`;
+      const mpResponse = await fetch('https://api.mercadopago.com/v1/payments', { method: 'POST', headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'content-type': 'application/json', 'x-idempotency-key': paymentId }, body: JSON.stringify({ transaction_amount: amount, description: `RB Gestão ${selectedPlan}`, payment_method_id: 'pix', payer: { email: (await env.DB.prepare('SELECT email FROM users WHERE id=? AND tenant_id=?').bind(context.userId, context.tenantId).first<{ email: string }>())?.email }, external_reference: reference, notification_url: notificationUrl, date_of_expiration: dueAt }) });
+      const mpBody = await mpResponse.json().catch(() => ({})) as Record<string, unknown>;
+      if (!mpResponse.ok) { await env.DB.prepare('UPDATE subscription_payments SET status=?,updated_at=? WHERE id=?').bind('failed', new Date().toISOString(), paymentId).run(); return json({ error: 'Mercado Pago recusou a criação do Pix.' }, 502); }
+      const transactionDetails = (mpBody.point_of_interaction as Record<string, unknown> | undefined)?.transaction_data as Record<string, unknown> | undefined;
+      await env.DB.prepare('UPDATE subscription_payments SET provider_reference=?,receipt_url=?,qr_code=?,qr_code_base64=?,updated_at=? WHERE id=?').bind(String(mpBody.id || ''), String(transactionDetails?.ticket_url || ''), String(transactionDetails?.qr_code || ''), String(transactionDetails?.qr_code_base64 || ''), new Date().toISOString(), paymentId).run();
+      return json({ ok: true, paymentId, plan: selectedPlan, amount, status: mpBody.status || 'pending', qrCode: transactionDetails?.qr_code || '', qrCodeBase64: transactionDetails?.qr_code_base64 || '', ticketUrl: transactionDetails?.ticket_url || '', expiresAt: dueAt });
     }
     if (url.pathname === '/api/v1/account/legal' && request.method === 'GET') {
       await requireTenant(request, env);
