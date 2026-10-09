@@ -82,6 +82,21 @@ body .stat-value.good,body .good { color:var(--rb-success); }
 .rb-admin .app { grid-template-columns:270px minmax(0,1fr); }
 .rb-admin .sidebar { padding:25px 18px; gap:28px; }
 .rb-admin .brand-small { padding:4px 6px 12px; border-bottom:1px solid var(--line); }
+.rb-admin .sidebar-caption { color:#7388a3; font-size:10px; font-weight:800; letter-spacing:.16em; padding:0 10px; }
+.rb-admin .nav { gap:6px; }
+.rb-admin .nav button { position:relative; gap:12px; padding:10px 12px; border-radius:13px; }
+.rb-admin .nav-icon { width:30px; height:30px; flex:0 0 auto; display:grid; place-items:center; border:1px solid rgba(172,194,224,.12); border-radius:9px; background:rgba(20,37,59,.58); color:#8fa8c7; transition:all .18s ease; }
+.rb-admin .nav-icon svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.rb-admin .nav button:hover .nav-icon { color:var(--rb-gold-bright); border-color:rgba(244,198,81,.3); transform:translateY(-1px); }
+.rb-admin .nav button.active .nav-icon { color:#1a1b16; background:linear-gradient(145deg,#ffe39b,#f4c651); border-color:#f9d47a; box-shadow:0 5px 16px rgba(244,198,81,.18); }
+.rb-admin .nav-label { letter-spacing:.01em; }
+.rb-admin .sidebar-foot-label { display:block; color:#7388a3; font-size:9px; letter-spacing:.13em; margin-bottom:5px; }
+.rb-admin .service-pill { display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border:1px solid rgba(125,211,176,.2); border-radius:999px; color:#9be2c5; background:rgba(125,211,176,.08); font-size:11px; font-weight:700; }
+.rb-admin .service-pill i { width:7px; height:7px; border-radius:50%; background:#7dd3b0; box-shadow:0 0 0 4px rgba(125,211,176,.1); }
+.rb-admin .content { background:radial-gradient(circle at 95% 0,rgba(244,198,81,.035),transparent 32%); }
+.rb-admin .page-head h1 { letter-spacing:-.045em; }
+.rb-admin .page-head p { color:#91a3ba; }
+.rb-admin .table-card { box-shadow:0 18px 48px rgba(0,0,0,.14); }
 .rb-admin .content { padding:36px; }
 .rb-admin .grid.two { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .rb-admin .card { min-width:0; }

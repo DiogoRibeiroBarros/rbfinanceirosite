@@ -74,7 +74,7 @@
     content.innerHTML = pages[state.page]();
     sessionStorage.setItem('rb_admin_page', state.page);
     const active = document.querySelector(`[data-page="${state.page}"]`);
-    $('#top-title').textContent = active?.querySelector('span')?.textContent || 'Visão geral';
+    $('#top-title').textContent = active?.querySelector('.nav-label')?.textContent || 'Visão geral';
     document.querySelectorAll('[data-page]').forEach((button) => button.classList.toggle('active', button.dataset.page === state.page));
   }
 
