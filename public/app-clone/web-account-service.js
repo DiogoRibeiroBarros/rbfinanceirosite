@@ -123,10 +123,10 @@
     var data = responses[0], catalog = responses[1].plans || [];
     var a = data.subscription || {}, payments = data.payments || [];
     var html = '<div class="commercial-account-summary"><div><small>Plano atual</small><strong>' + esc(a.plan) + '</strong></div><div><small>Situação</small><strong>' + esc(a.status) + '</strong></div><div><small>Vencimento</small><strong>' + (a.plan === 'VIP' ? 'Vitalícia' : formatDate(a.plan_expires_at)) + '</strong></div></div><h3>Pagamentos da assinatura</h3>';
-    html += payments.length ? payments.map(function (p) {
+    html += payments.length ? '<div class="rb-payment-history">' + payments.map(function (p) {
       var value = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: p.currency || 'BRL' }).format(p.amount_cents / 100);
       return '<div class="rb-account-device"><div><strong>' + esc(p.plan) + ' · ' + esc(value) + '</strong><small>' + esc(p.status) + ' · ' + formatDate(p.paid_at || p.due_at) + '</small></div></div>';
-    }).join('') : '<p>Nenhum pagamento registrado para esta conta.</p>';
+    }).join('') + '</div>' : '<p>Nenhum pagamento registrado para esta conta.</p>';
     var pendingVip = payments.some(function (p) { return p.plan === 'VIP' && p.status === 'paid_pending_approval'; });
     if (pendingVip) html += '<div class="commercial-form-error" role="status">Pagamento do plano vitalício confirmado. A ativação depende de autorização administrativa e pode levar até 24 horas.</div>';
     html += '<h3>Alterar plano</h3><p>Escolha qualquer plano pago e finalize com Pix ou cartão. Planos vitalícios só ficam ativos após autorização administrativa, em até 24 horas.</p>';

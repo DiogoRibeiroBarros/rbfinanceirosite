@@ -19,6 +19,18 @@
 .rb-account-device > div { min-width:0; display:grid; gap:6px; }
 .rb-account-device strong { overflow-wrap:anywhere; }
 .rb-account-device small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.rb-payment-history { max-height:220px; overflow:auto; padding-right:6px; border:1px solid var(--line); border-radius:14px; background:rgba(0,0,0,.08); }
+.rb-payment-history .rb-account-device { padding:12px 14px; }
+.rb-payment-history .rb-account-device:last-child { border-bottom:0; }
+.rb-account-dialog .rb-plan-choice { flex:1 1 220px; min-width:0; display:grid; gap:10px; padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--rb-input); }
+.rb-account-dialog .rb-plan-choice > strong { overflow-wrap:anywhere; }
+.rb-account-dialog .rb-plan-choice > small { color:var(--muted); }
+.rb-account-dialog .rb-plan-choice .row { margin-top:2px; }
+.rb-account-dialog .rb-plan-choice button { flex:1 1 90px; min-height:40px; }
+@media (max-width:560px) {
+  .rb-account-dialog .rb-plan-choice { flex-basis:100%; }
+  .rb-payment-history { max-height:180px; }
+}
 @media(max-width:600px) {
   .rb-account-dialog { padding:18px; }
   .rb-account-dialog > header { align-items:flex-start; }
