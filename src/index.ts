@@ -18,6 +18,7 @@ const verifyPassword = async (password: string, stored: string) => { const [, sa
 const hmacHex = async (secret: string, message: string) => { const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)))].map((b) => b.toString(16).padStart(2, '0')).join(''); };
 const safeEqual = (a: string, b: string) => { if (a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0; };
 const mercadoPagoPrices = (env: Env) => { try { const value = JSON.parse(String(env.MP_PLAN_PRICES_JSON || '{}')) as Record<string, unknown>; return { PRO: Number(value.PRO || 0), BUSINESS: Number(value.BUSINESS || 0) }; } catch { return { PRO: 0, BUSINESS: 0 }; } };
+const jsonObject = (value: unknown) => { try { const parsed = typeof value === 'string' ? JSON.parse(value) : value; return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}; } catch { return {}; } };
 const mercadoPagoSignatureValid = async (request: Request, secret: string, dataId: string) => { const signature = request.headers.get('x-signature') || ''; const requestId = request.headers.get('x-request-id') || ''; const parts = Object.fromEntries(signature.split(',').map((item) => item.trim().split('=').map(String)).filter((item) => item.length === 2)); const timestamp = String(parts.ts || ''); const received = String(parts.v1 || ''); if (!timestamp || !received || !requestId || !dataId || Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60 * 1000) return false; const manifest = `id:${dataId};request-id:${requestId};ts:${timestamp};`; return safeEqual(await hmacHex(secret, manifest), received); };
 const body = async (request: Request) => await request.json().catch(() => ({})) as Record<string, unknown>;
 const sessionResponse = (token: string, context: { userId: string; tenantId: string; role: string }) => json({ token, user: context });
@@ -35,7 +36,7 @@ const requireAdmin = async (request: Request, env: Env) => {
 
 const adminPlan = (value: unknown) => {
   const plan = String(value || 'FREE').trim().toUpperCase();
-  return ['FREE', 'PRO', 'BUSINESS', 'VIP'].includes(plan) ? plan : null;
+  return /^[A-Z0-9_-]{1,32}$/.test(plan) ? plan : null;
 };
 const adminStatus = (value: unknown) => {
   const status = String(value || 'active').trim().toLowerCase();
@@ -43,10 +44,10 @@ const adminStatus = (value: unknown) => {
   if (['blocked', 'bloqueado'].includes(status)) return 'blocked';
   return null;
 };
-const adminExpiry = (value: unknown, plan: string) => {
-  if (plan === 'VIP') return { value: null as string | null };
+const adminExpiry = (value: unknown, plan: string, durationDays: number | null = null, perpetual = false) => {
+  if (perpetual || plan === 'VIP') return { value: null as string | null };
   const raw = String(value || '').trim();
-  if (!raw) return { value: plan === 'PRO' || plan === 'BUSINESS' ? new Date(Date.now() + 30 * 86400000).toISOString() : null as string | null };
+  if (!raw) return { value: durationDays ? new Date(Date.now() + durationDays * 86400000).toISOString() : null as string | null };
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? { value: new Date(parsed).toISOString() } : { error: 'Data de vencimento inválida.' };
 };
@@ -116,8 +117,9 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const context = await requireTenant(request, env);
       const account = await env.DB.prepare('SELECT u.id,u.tenant_id,u.name,u.email,u.role,u.plan,u.plan_expires_at,u.status,u.created_at,p.phone,p.avatar_url,p.email_verified_at,(SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.tenant_id=u.tenant_id AND d.revoked_at IS NULL) AS device_count FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=? AND u.tenant_id=?').bind(context.userId, context.tenantId).first<{ plan: string; plan_expires_at: string | null; status: string }>();
       if (!account) return json({ error: 'Conta não encontrada.' }, 404);
+      const planDefinition = await env.DB.prepare('SELECT permissions_json,limits_json FROM plan_catalog WHERE code=?').bind(account.plan).first<{ permissions_json: string; limits_json: string }>();
       const expired = account.plan !== 'VIP' && account.plan_expires_at && Date.parse(account.plan_expires_at) <= Date.now();
-      return json({ ...account, subscription_status: expired ? 'expired' : account.status });
+      return json({ ...account, plan_permissions: jsonObject(planDefinition?.permissions_json), plan_limits: jsonObject(planDefinition?.limits_json), subscription_status: expired ? 'expired' : account.status });
     }
     if (url.pathname === '/api/v1/account/device' && request.method === 'POST') {
       const context = await requireTenant(request, env); const input = await body(request);
@@ -145,7 +147,8 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       if (!plan || !['PRO', 'BUSINESS'].includes(plan)) return json({ error: 'Escolha um plano PRO ou BUSINESS.' }, 400);
       const selectedPlan = plan as 'PRO' | 'BUSINESS';
       if (!env.MP_ACCESS_TOKEN) return json({ error: 'Mercado Pago ainda não está configurado no servidor.' }, 503);
-      const amount = mercadoPagoPrices(env)[selectedPlan]; if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'O valor deste plano ainda não foi configurado.' }, 503);
+      const planDefinition = await env.DB.prepare('SELECT amount_cents AS amountCents,active FROM plan_catalog WHERE code=?').bind(selectedPlan).first<{ amountCents: number; active: number }>();
+      const amount = Number(planDefinition?.amountCents || 0) / 100; if (!planDefinition || !planDefinition.active || !Number.isFinite(amount) || amount <= 0) return json({ error: 'O valor deste plano ainda não foi configurado.' }, 503);
       const paymentId = id(); const now = new Date().toISOString(); const dueAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); const reference = paymentId;
       await env.DB.prepare('INSERT INTO subscription_payments (id,tenant_id,user_id,plan,amount_cents,currency,status,provider,due_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(paymentId, context.tenantId, context.userId, selectedPlan, Math.round(amount * 100), 'BRL', 'pending', 'mercadopago', dueAt, now, now).run();
       const notificationUrl = env.MP_NOTIFICATION_URL || `${url.origin}/api/v1/payments/mercadopago/webhook`;
@@ -228,6 +231,22 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const shared = importedStore.sharedData && typeof importedStore.sharedData === 'object' ? importedStore.sharedData as Record<string, unknown> : {};
       return json({ ok: true, tenantId: context.tenantId, recordId, importedCollections: Object.keys(shared).length, importedAt: now });
     }
+    if (url.pathname === '/api/v1/admin/plans' && request.method === 'GET') {
+      await requireAdmin(request, env); const result = await env.DB.prepare('SELECT code,name,amount_cents AS amountCents,duration_days AS durationDays,perpetual,active,permissions_json AS permissionsJson,limits_json AS limitsJson,created_at AS createdAt,updated_at AS updatedAt FROM plan_catalog ORDER BY code').all();
+      return json({ plans: result.results.map((plan) => ({ ...plan, perpetual: Boolean(plan.perpetual), active: Boolean(plan.active), permissions: jsonObject(plan.permissionsJson), limits: jsonObject(plan.limitsJson) })) });
+    }
+    if (url.pathname === '/api/v1/admin/plans' && request.method === 'POST') {
+      const context = await requireAdmin(request, env); const input = await body(request); const code = String(input.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32); const name = String(input.name || code).trim().slice(0, 80); const amountCents = Math.max(0, Math.round(Number(input.amountCents || 0))); const perpetual = input.perpetual === true || input.perpetual === 'true'; const durationDays = perpetual ? null : Math.max(1, Math.min(3650, Number(input.durationDays || 30))); const now = new Date().toISOString();
+      if (!code || !name) return json({ error: 'Código e nome do plano são obrigatórios.' }, 400);
+      try { await env.DB.batch([env.DB.prepare('INSERT INTO plan_catalog (code,name,amount_cents,duration_days,perpetual,active,permissions_json,limits_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(code,name,amountCents,durationDays,perpetual?1:0, input.active===false?0:1,JSON.stringify(jsonObject(input.permissions)),JSON.stringify(jsonObject(input.limits)),now,now),env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(),context.tenantId,context.userId,'admin.plan.created',JSON.stringify({code,name}),now)]); } catch { return json({ error: 'Já existe um plano com este código.' }, 409); }
+      return json({ ok: true, code }, 201);
+    }
+    if (url.pathname.startsWith('/api/v1/admin/plans/') && request.method === 'PUT') {
+      const context = await requireAdmin(request, env); const code = decodeURIComponent(url.pathname.slice('/api/v1/admin/plans/'.length)).toUpperCase(); const input = await body(request); const name = String(input.name || code).trim().slice(0,80); const amountCents = Math.max(0,Math.round(Number(input.amountCents||0))); const perpetual=input.perpetual===true||input.perpetual==='true'; const durationDays=perpetual?null:Math.max(1,Math.min(3650,Number(input.durationDays||30))); const now=new Date().toISOString(); if(!name)return json({error:'Nome do plano é obrigatório.'},400); const existing=await env.DB.prepare('SELECT code FROM plan_catalog WHERE code=?').bind(code).first(); if(!existing)return json({error:'Plano não encontrado.'},404); await env.DB.batch([env.DB.prepare('UPDATE plan_catalog SET name=?,amount_cents=?,duration_days=?,perpetual=?,active=?,permissions_json=?,limits_json=?,updated_at=? WHERE code=?').bind(name,amountCents,durationDays,perpetual?1:0,input.active===false?0:1,JSON.stringify(jsonObject(input.permissions)),JSON.stringify(jsonObject(input.limits)),now,code),env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(),context.tenantId,context.userId,'admin.plan.updated',JSON.stringify({code,name,amountCents}),now)]); return json({ok:true});
+    }
+    if (url.pathname.startsWith('/api/v1/admin/plans/') && request.method === 'DELETE') {
+      const context=await requireAdmin(request,env); const code=decodeURIComponent(url.pathname.slice('/api/v1/admin/plans/'.length)).toUpperCase(); if(['FREE','PRO','BUSINESS','VIP'].includes(code))return json({error:'Os quatro planos padrão não podem ser excluídos; desative-os ou edite suas permissões.'},400); const used=await env.DB.prepare('SELECT COUNT(*) AS value FROM users WHERE plan=?').bind(code).first<{value:number}>(); if(Number(used?.value||0)>0)return json({error:'Este plano possui contas vinculadas. Desative-o para preservar o histórico.'},409); await env.DB.prepare('DELETE FROM plan_catalog WHERE code=?').bind(code).run(); return json({ok:true});
+    }
     if (url.pathname === '/api/v1/admin/clients' && request.method === 'GET') {
       await requireAdmin(request, env);
       const clients = await env.DB.prepare(`SELECT u.id,u.tenant_id AS tenantId,u.name,u.email,u.role,u.plan,u.plan_expires_at AS planExpiresAt,u.status,u.created_at AS createdAt,
@@ -238,9 +257,9 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/api/v1/admin/clients' && request.method === 'POST') {
       const context = await requireAdmin(request, env); const input = await body(request);
       const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
-      const plan = adminPlan(input.plan); const status = adminStatus(input.status); const expiry = plan ? adminExpiry(input.planExpiresAt, plan) : null;
+      const plan = adminPlan(input.plan); const status = adminStatus(input.status); const planDefinition = plan ? await env.DB.prepare('SELECT perpetual,duration_days AS durationDays FROM plan_catalog WHERE code=? AND active=1').bind(plan).first<{perpetual:number;durationDays:number|null}>() : null; const expiry = plan && planDefinition ? adminExpiry(input.planExpiresAt, plan, planDefinition.durationDays, Boolean(planDefinition.perpetual)) : null;
       if (name.length < 2 || name.length > 120 || !email.includes('@') || email.length > 254 || password.length < 8 || password.length > 128) return json({ error: 'Nome, e-mail e senha de pelo menos 8 caracteres são obrigatórios.' }, 400);
-      if (!plan) return json({ error: 'Plano inválido.' }, 400);
+      if (!plan || !planDefinition) return json({ error: 'Plano inválido ou desativado.' }, 400);
       if (!status) return json({ error: 'Status inválido.' }, 400);
       if (expiry?.error) return json({ error: expiry.error }, 400);
       const existing = await env.DB.prepare('SELECT id FROM users WHERE lower(email)=lower(?)').bind(email).first();
@@ -277,10 +296,10 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const current = await env.DB.prepare('SELECT id,tenant_id,role FROM users WHERE id=?').bind(userId).first<{ id: string; tenant_id: string; role: string }>();
       if (!current) return json({ error: 'Cliente não encontrado.' }, 404);
       const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
-      const plan = adminPlan(input.plan); const status = adminStatus(input.status); const expiry = plan ? adminExpiry(input.planExpiresAt, plan) : null;
+      const plan = adminPlan(input.plan); const status = adminStatus(input.status); const planDefinition = plan ? await env.DB.prepare('SELECT perpetual,duration_days AS durationDays FROM plan_catalog WHERE code=? AND active=1').bind(plan).first<{perpetual:number;durationDays:number|null}>() : null; const expiry = plan && planDefinition ? adminExpiry(input.planExpiresAt, plan, planDefinition.durationDays, Boolean(planDefinition.perpetual)) : null;
       if (name.length < 2 || name.length > 120 || !email.includes('@') || email.length > 254 || password.length > 128) return json({ error: 'Informe nome e e-mail válidos.' }, 400);
       if (password && password.length < 8) return json({ error: 'A nova senha deve ter pelo menos 8 caracteres.' }, 400);
-      if (!plan) return json({ error: 'Plano inválido.' }, 400);
+      if (!plan || !planDefinition) return json({ error: 'Plano inválido ou desativado.' }, 400);
       if (!status) return json({ error: 'Status inválido.' }, 400);
       if (current.role === 'admin' && status !== 'active') return json({ error: 'A conta administradora principal não pode ser bloqueada por esta tela.' }, 400);
       if (expiry?.error) return json({ error: expiry.error }, 400);

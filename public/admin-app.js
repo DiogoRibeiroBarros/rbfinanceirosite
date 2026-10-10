@@ -6,6 +6,7 @@
     page: sessionStorage.getItem('rb_admin_page') || 'overview',
     clients: [],
     devices: [],
+    plans: [],
     search: '',
     plan: 'ALL'
   };
@@ -31,9 +32,10 @@
   }
 
   async function refreshAdminData() {
-    const [clients, devices] = await Promise.all([api('/api/v1/admin/clients'), api('/api/v1/admin/devices')]);
+    const [clients, devices, plans] = await Promise.all([api('/api/v1/admin/clients'), api('/api/v1/admin/devices'), api('/api/v1/admin/plans')]);
     state.clients = clients.clients || [];
     state.devices = devices.devices || [];
+    state.plans = plans.plans || [];
   }
 
   function filteredClients() {
@@ -66,7 +68,7 @@
 
   function requests() { return head('SOLICITAÇÕES', 'Aprovações pendentes', 'As solicitações de dispositivos permanecem isoladas na conta de cada cliente.') + '<div class="card"><p class="muted">A aprovação é feita pelo titular dentro de Minha conta.</p></div>'; }
   function audit() { return head('SEGURANÇA', 'Auditoria', 'Cadastros e alterações administrativas são registrados no banco.') + '<div class="card"><p class="muted">Os eventos administrativos são preservados no histórico de auditoria.</p></div>'; }
-  function settings() { return head('CONFIGURAÇÕES', 'Preferências do portal', 'Configuração segura da operação RB Gestão.') + '<div class="grid two"><div class="card"><div class="eyebrow">Integração</div><h2>API de produção</h2><input value="https://rbfinanceirosite-api.rbgestao.workers.dev" readonly></div><div class="card"><div class="eyebrow">Segurança</div><h2>Proteção de acesso</h2><div class="list"><div class="list-row"><span>HTTPS obrigatório</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Isolamento por tenant</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Senhas PBKDF2</span><span class="status ok">Ativo</span></div></div></div></div>'; }
+  function settings() { const planRows=state.plans.map((plan)=>`<div class="list-row"><span><strong>${esc(plan.name)}</strong><br><small class="muted">${esc(plan.code)} · ${plan.perpetual?'Vitalício':`${plan.durationDays||30} dias`} · ${(Number(plan.amountCents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</small></span><span class="actions"><span class="status ${plan.active?'ok':'off'}">${plan.active?'Ativo':'Inativo'}</span><button class="btn" data-action="edit-plan" data-id="${esc(plan.code)}">Editar</button>${['FREE','PRO','BUSINESS','VIP'].includes(plan.code)?'':`<button class="btn btn-danger" data-action="delete-plan" data-id="${esc(plan.code)}">Excluir</button>`}</span></div>`).join(''); return head('CONFIGURAÇÕES', 'Preferências do portal', 'Configure segurança, integrações e os planos oferecidos no aplicativo.', '<button class="btn btn-primary" data-action="new-plan">+ Novo plano</button>') + '<div class="grid two"><div class="card"><div class="eyebrow">Planos e permissões</div><h2>Catálogo de planos</h2><p class="muted">Altere valores, validade, limites e permissões. Clientes existentes preservam seus dados.</p><div class="list">'+(planRows||'<p class="muted">Nenhum plano cadastrado.</p>')+'</div></div><div class="card"><div class="eyebrow">Integração</div><h2>API de produção</h2><input value="https://rbfinanceirosite-api.rbgestao.workers.dev" readonly><div class="eyebrow" style="margin-top:20px">Segurança</div><div class="list"><div class="list-row"><span>HTTPS obrigatório</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Isolamento por tenant</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Senhas PBKDF2</span><span class="status ok">Ativo</span></div></div></div></div>'; }
 
   function render() {
     const pages = { overview, clients, licenses, devices, requests, audit, settings };
@@ -105,10 +107,20 @@
   function openClient(client) {
     const editing = Boolean(client);
     const plan = client?.plan || 'FREE'; const status = client?.status || 'active';
-    modal(editing ? 'Editar cliente' : 'Cadastrar cliente', `<div class="form-grid"><div><label>Nome</label><input name="name" required minlength="2" maxlength="120" value="${esc(client?.name || '')}"></div><div><label>E-mail</label><input name="email" type="email" required maxlength="254" value="${esc(client?.email || '')}"></div><div><label>${editing ? 'Nova senha' : 'Senha inicial'}</label><input name="password" type="password" minlength="8" maxlength="128" ${editing ? 'placeholder="Deixe em branco para manter a atual"' : 'required'} autocomplete="new-password"></div><div><label>Plano</label><select name="plan">${['FREE', 'PRO', 'BUSINESS', 'VIP'].map((value) => `<option ${plan === value ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Status</label><select name="status"><option value="active" ${status === 'active' ? 'selected' : ''}>Ativo</option><option value="blocked" ${status === 'blocked' ? 'selected' : ''}>Bloqueado</option></select></div><div><label>Data de vencimento</label><input name="planExpiresAt" type="date" value="${esc(dateValue(client?.planExpiresAt))}"><small class="muted">VIP é vitalício. PRO e BUSINESS recebem 30 dias se a data ficar vazia.</small></div></div>`, async (formData) => {
+    const planOptions = state.plans.length ? state.plans : [{ code: 'FREE' }, { code: 'PRO' }, { code: 'BUSINESS' }, { code: 'VIP' }];
+    modal(editing ? 'Editar cliente' : 'Cadastrar cliente', `<div class="form-grid"><div><label>Nome</label><input name="name" required minlength="2" maxlength="120" value="${esc(client?.name || '')}"></div><div><label>E-mail</label><input name="email" type="email" required maxlength="254" value="${esc(client?.email || '')}"></div><div><label>${editing ? 'Nova senha' : 'Senha inicial'}</label><input name="password" type="password" minlength="8" maxlength="128" ${editing ? 'placeholder="Deixe em branco para manter a atual"' : 'required'} autocomplete="new-password"></div><div><label>Plano</label><select name="plan">${planOptions.map((item) => `<option value="${esc(item.code)}" ${plan === item.code ? 'selected' : ''}>${esc(item.code)}</option>`).join('')}</select></div><div><label>Status</label><select name="status"><option value="active" ${status === 'active' ? 'selected' : ''}>Ativo</option><option value="blocked" ${status === 'blocked' ? 'selected' : ''}>Bloqueado</option></select></div><div><label>Data de vencimento</label><input name="planExpiresAt" type="date" value="${esc(dateValue(client?.planExpiresAt))}"><small class="muted">Planos vitalícios não vencem. Nos demais, a validade definida no catálogo será aplicada quando a data ficar vazia.</small></div></div>`, async (formData) => {
       const data = Object.fromEntries(formData);
       await api(editing ? `/api/v1/admin/clients/${encodeURIComponent(client.id)}` : '/api/v1/admin/clients', { method: editing ? 'PUT' : 'POST', data });
       await refreshAdminData(); render(); toast(editing ? 'Cliente atualizado.' : 'Cliente cadastrado e pronto para login.');
+    });
+  }
+
+  function openPlan(plan) {
+    const editing=Boolean(plan), current=plan||{code:'',name:'',amountCents:0,durationDays:30,perpetual:false,active:true,permissions:{},limits:{}};
+    modal(editing?'Editar plano':'Novo plano', `<div class="form-grid"><div><label>Código único</label><input name="code" required maxlength="32" pattern="[A-Za-z0-9_-]+" value="${esc(current.code||'')}" ${editing?'readonly':''}></div><div><label>Nome exibido</label><input name="name" required maxlength="80" value="${esc(current.name||'')}"></div><div><label>Valor mensal (R$)</label><input name="amount" type="number" min="0" step="0.01" value="${(Number(current.amountCents||0)/100).toFixed(2)}"></div><div><label>Validade em dias</label><input name="durationDays" type="number" min="1" max="3650" value="${esc(current.durationDays||30)}"></div><label><input name="perpetual" type="checkbox" ${current.perpetual?'checked':''}> Licença vitalícia</label><label><input name="active" type="checkbox" ${current.active!==false?'checked':''}> Plano ativo</label><div class="wide"><label>Permissões (JSON)</label><textarea name="permissions" rows="4">${esc(JSON.stringify(current.permissions||{},null,2))}</textarea><small class="muted">Ex.: {"all":true} ou {"investments":true,"loans":false}</small></div><div class="wide"><label>Limites (JSON)</label><textarea name="limits" rows="4">${esc(JSON.stringify(current.limits||{},null,2))}</textarea><small class="muted">Use -1 para ilimitado. Ex.: {"entries":100,"accounts":2,"devices":3}</small></div></div>`, async (formData) => {
+      let permissions={}, limits={}; try { permissions=JSON.parse(String(formData.get('permissions')||'{}')); limits=JSON.parse(String(formData.get('limits')||'{}')); } catch { throw new Error('Permissões e limites devem ser JSON válido.'); }
+      const data={code:String(formData.get('code')||'').trim().toUpperCase(),name:String(formData.get('name')||'').trim(),amountCents:Math.round(Number(formData.get('amount')||0)*100),durationDays:Number(formData.get('durationDays')||30),perpetual:formData.get('perpetual')==='on',active:formData.get('active')==='on',permissions,limits};
+      await api(editing?`/api/v1/admin/plans/${encodeURIComponent(current.code)}`:'/api/v1/admin/plans',{method:editing?'PUT':'POST',data}); await refreshAdminData(); render(); toast(editing?'Plano atualizado.':'Plano criado.');
     });
   }
 
@@ -118,6 +130,9 @@
     const button = event.target.closest('[data-action]'); if (!button) return;
     const action = button.dataset.action;
     if (action === 'new-client') return openClient(null);
+    if (action === 'new-plan') return openPlan(null);
+    if (action === 'edit-plan') return openPlan(state.plans.find((plan)=>plan.code===button.dataset.id));
+    if (action === 'delete-plan') { const plan=state.plans.find((item)=>item.code===button.dataset.id); if(!plan||!window.confirm(`Excluir o plano ${plan.name}?`))return; button.disabled=true; try { await api(`/api/v1/admin/plans/${encodeURIComponent(plan.code)}`,{method:'DELETE'}); await refreshAdminData(); render(); toast('Plano excluído.'); } catch(error){button.disabled=false;toast(error.message,true);} return; }
     if (action === 'edit-client') return openClient(state.clients.find((client) => client.id === button.dataset.id));
     if (action === 'toggle-client') {
       const client = state.clients.find((item) => item.id === button.dataset.id); if (!client) return;

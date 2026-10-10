@@ -35,7 +35,7 @@
       user: { id: account.id, name: account.name, email: account.email, verified: !!account.email_verified_at },
       subscription: { plan: account.plan, status: account.subscription_status || account.status },
       license: { plan: account.plan || 'FREE', offlineGraceUntil: account.plan_expires_at, perpetual: account.plan === 'VIP',
-        entitlements: { features: {}, limits: { devices: account.device_count } } },
+        entitlements: { features: account.plan_permissions || {}, limits: Object.assign({}, account.plan_limits || {}, { devices: account.device_count }) } },
       account: account, message: ''
     };
   }
