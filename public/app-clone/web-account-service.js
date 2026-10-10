@@ -119,24 +119,31 @@
     });
   }
   async function plan() {
-    var data = await request('/api/v1/account/subscription');
+    var responses = await Promise.all([request('/api/v1/account/subscription'), request('/api/v1/account/plans')]);
+    var data = responses[0], catalog = responses[1].plans || [];
     var a = data.subscription || {}, payments = data.payments || [];
     var html = '<div class="commercial-account-summary"><div><small>Plano atual</small><strong>' + esc(a.plan) + '</strong></div><div><small>Situação</small><strong>' + esc(a.status) + '</strong></div><div><small>Vencimento</small><strong>' + (a.plan === 'VIP' ? 'Vitalícia' : formatDate(a.plan_expires_at)) + '</strong></div></div><h3>Pagamentos da assinatura</h3>';
     html += payments.length ? payments.map(function (p) {
       var value = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: p.currency || 'BRL' }).format(p.amount_cents / 100);
       return '<div class="rb-account-device"><div><strong>' + esc(p.plan) + ' · ' + esc(value) + '</strong><small>' + esc(p.status) + ' · ' + formatDate(p.paid_at || p.due_at) + '</small></div></div>';
     }).join('') : '<p>Nenhum pagamento registrado para esta conta.</p>';
-    html += '<div class="row wrap"><button type="button" class="primary-btn" data-checkout="pix">Pagar PRO com Pix</button><button type="button" class="secondary-btn" data-checkout="card">Pagar PRO com cartão</button></div><p class="commercial-form-error" role="alert" hidden></p>';
+    var pendingVip = payments.some(function (p) { return p.plan === 'VIP' && p.status === 'paid_pending_approval'; });
+    if (pendingVip) html += '<div class="commercial-form-error" role="status">Pagamento do plano vitalício confirmado. A ativação depende de autorização administrativa e pode levar até 24 horas.</div>';
+    html += '<h3>Alterar plano</h3><p>Escolha qualquer plano pago e finalize com Pix ou cartão. Planos vitalícios só ficam ativos após autorização administrativa, em até 24 horas.</p>';
+    var choices = catalog.filter(function (p) { return p.code !== a.plan && Number(p.amountCents || 0) > 0; });
+    html += choices.length ? '<div class="row wrap">' + choices.map(function (p) { var label = p.perpetual ? 'Solicitar ' + esc(p.name) : 'Escolher ' + esc(p.name); return '<div class="rb-plan-choice"><strong>' + label + '</strong><small>' + new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(p.amountCents || 0) / 100) + (p.perpetual ? ' · vitalício' : ' · ' + (p.durationDays || 30) + ' dias') + '</small><div class="row wrap"><button type="button" class="primary-btn" data-checkout="pix" data-plan="' + esc(p.code) + '">Pix</button><button type="button" class="secondary-btn" data-checkout="card" data-plan="' + esc(p.code) + '">Cartão</button></div></div>'; }).join('') + '</div>' : '<p>Não há outros planos pagos disponíveis no momento.</p>';
+    html += '<p class="commercial-form-error" role="alert" hidden></p>';
     var view = modal('Meu plano e pagamentos', html);
     view.querySelectorAll('[data-checkout]').forEach(function (button) { button.onclick = async function () {
       view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = true; });
       try {
         var method = button.getAttribute('data-checkout');
-        var result = await request('/api/v1/account/checkout', { plan: 'PRO', paymentMethod: method });
-        if (result.checkoutUrl) { root.open(result.checkoutUrl, '_blank', 'noopener,noreferrer'); view.querySelector('.commercial-form-error').textContent = 'Checkout de cartão aberto em uma nova aba. A licença será renovada após a confirmação.'; view.querySelector('.commercial-form-error').hidden = false; view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = false; }); return; }
+        var selectedPlan = button.getAttribute('data-plan');
+        var result = await request('/api/v1/account/checkout', { plan: selectedPlan, paymentMethod: method });
+        if (result.checkoutUrl) { root.open(result.checkoutUrl, '_blank', 'noopener,noreferrer'); view.querySelector('.commercial-form-error').textContent = selectedPlan === 'VIP' ? 'Checkout aberto. Após o pagamento, o plano vitalício ficará aguardando autorização administrativa por até 24 horas.' : 'Checkout de cartão aberto em uma nova aba. A licença será renovada após a confirmação.'; view.querySelector('.commercial-form-error').hidden = false; view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = false; }); return; }
         var qr = /^[A-Za-z0-9+/=\s]+$/.test(String(result.qrCodeBase64||'')) ? '<img class="rb-pix-qr" alt="QR Code Pix" src="data:image/png;base64,'+esc(result.qrCodeBase64)+'">' : '';
         var code=esc(result.qrCode||'');
-        view.querySelector('.rb-account-dialog-body').innerHTML='<h3>Pix gerado</h3><p>Escaneie o QR Code ou copie o código Pix. A licença será renovada automaticamente após a confirmação do Mercado Pago.</p>'+qr+(code?'<label>Copia e cola<input class="input" readonly value="'+code+'"></label>':'')+'<p role="status" class="commercial-form-error">Aguardando confirmação do pagamento…</p><button type="button" class="secondary-btn" data-close>Fechar</button>';
+        view.querySelector('.rb-account-dialog-body').innerHTML='<h3>Pix gerado</h3><p>Escaneie o QR Code ou copie o código Pix. '+(selectedPlan === 'VIP' ? 'Após a confirmação, o plano vitalício ficará aguardando autorização administrativa por até 24 horas.' : 'A licença será renovada automaticamente após a confirmação do Mercado Pago.')+'</p>'+qr+(code?'<label>Copia e cola<input class="input" readonly value="'+code+'"></label>':'')+'<p role="status" class="commercial-form-error">Aguardando confirmação do pagamento…</p><button type="button" class="secondary-btn" data-close>Fechar</button>';
         view.querySelector('[data-close]').onclick=function(){view.close();};
       } catch (error) { formError(view.querySelector('[role="alert"]'), error); view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = false; }); }
     }; });

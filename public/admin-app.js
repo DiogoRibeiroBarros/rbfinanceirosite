@@ -7,6 +7,7 @@
     clients: [],
     devices: [],
     plans: [],
+    planRequests: [],
     mercadopago: null,
     search: '',
     plan: 'ALL'
@@ -33,11 +34,12 @@
   }
 
   async function refreshAdminData() {
-    const [clients, devices, plans, mercadopago] = await Promise.all([api('/api/v1/admin/clients'), api('/api/v1/admin/devices'), api('/api/v1/admin/plans'), api('/api/v1/admin/mercadopago')]);
+    const [clients, devices, plans, mercadopago, planRequests] = await Promise.all([api('/api/v1/admin/clients'), api('/api/v1/admin/devices'), api('/api/v1/admin/plans'), api('/api/v1/admin/mercadopago'), api('/api/v1/admin/plan-requests')]);
     state.clients = clients.clients || [];
     state.devices = devices.devices || [];
     state.plans = plans.plans || [];
     state.mercadopago = mercadopago;
+    state.planRequests = planRequests.requests || [];
   }
 
   function filteredClients() {
@@ -60,7 +62,9 @@
 
   function licenses() {
     const rows = state.clients.map((client) => `<tr><td>${esc(client.name)}<br><small class="muted">${esc(client.email)}</small></td><td><span class="status ${client.status === 'active' ? 'ok' : 'off'}">${esc(client.plan)}</span></td><td>${esc(dateLabel(client.planExpiresAt, client.plan))}</td><td>${statusLabel(client.status)}</td><td><button class="btn" data-action="edit-client" data-id="${esc(client.id)}">Editar</button></td></tr>`).join('');
-    return head('LICENCIAMENTO', 'Planos e licenças', 'Defina plano, validade e situação de cada conta.') + `<div class="card table-card"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Validade</th><th>Status</th><th>Ações</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">Nenhuma licença cadastrada.</td></tr>'}</tbody></table></div>`;
+    const pending = state.planRequests.map((item) => `<div class="list-row"><span><strong>${esc(item.name)}</strong><br><small class="muted">${esc(item.email)} · ${esc(item.plan)} · ${(Number(item.amountCents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: item.currency || 'BRL' })}<br>Pago em ${esc(item.paidAt ? new Date(item.paidAt).toLocaleString('pt-BR') : '—')}</small></span><button class="btn btn-primary" data-action="approve-plan-request" data-id="${esc(item.id)}">Autorizar vitalício</button></div>`).join('');
+    const requestCard = `<div class="card" style="margin-bottom:18px"><div class="eyebrow">AUTORIZAÇÃO ADMINISTRATIVA</div><h2>Planos vitalícios aguardando aprovação</h2><p class="muted">Após autorizar, a conta muda para vitalícia imediatamente. O cliente é avisado de que a ativação pode levar até 24 horas.</p>${pending || '<p class="muted">Nenhuma solicitação vitalícia pendente.</p>'}</div>`;
+    return head('LICENCIAMENTO', 'Planos e licenças', 'Defina plano, validade e situação de cada conta.') + requestCard + `<div class="card table-card"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Validade</th><th>Status</th><th>Ações</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">Nenhuma licença cadastrada.</td></tr>'}</tbody></table></div>`;
   }
 
   function devices() {
@@ -149,6 +153,12 @@
     if (action === 'new-plan') return openPlan(null);
     if (action === 'edit-mercadopago') return openMercadoPago();
     if (action === 'edit-plan') return openPlan(state.plans.find((plan)=>plan.code===button.dataset.id));
+    if (action === 'approve-plan-request') {
+      const request = state.planRequests.find((item) => item.id === button.dataset.id); if (!request || !window.confirm(`Autorizar o plano vitalício de ${request.name}?`)) return;
+      button.disabled = true;
+      try { await api(`/api/v1/admin/plan-requests/${encodeURIComponent(request.id)}/approve`, { method: 'POST', data: {} }); await refreshAdminData(); render(); toast('Plano vitalício autorizado.'); } catch (error) { button.disabled = false; toast(error.message, true); }
+      return;
+    }
     if (action === 'delete-plan') { const plan=state.plans.find((item)=>item.code===button.dataset.id); if(!plan||!window.confirm(`Excluir o plano ${plan.name}?`))return; button.disabled=true; try { await api(`/api/v1/admin/plans/${encodeURIComponent(plan.code)}`,{method:'DELETE'}); await refreshAdminData(); render(); toast('Plano excluído.'); } catch(error){button.disabled=false;toast(error.message,true);} return; }
     if (action === 'edit-client') return openClient(state.clients.find((client) => client.id === button.dataset.id));
     if (action === 'toggle-client') {

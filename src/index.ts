@@ -105,15 +105,23 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const amountCents = Math.round(Number(payment.transaction_amount || 0) * 100);
       if (amountCents !== Number(record.amount_cents)) return json({ error: 'Valor do pagamento não confere.' }, 400);
       const now = new Date().toISOString();
-      if (payment.status === 'approved' && record.status !== 'paid') {
-        const current = await env.DB.prepare('SELECT plan_expires_at FROM users WHERE id=? AND tenant_id=?').bind(record.user_id, record.tenant_id).first<{ plan_expires_at: string | null }>();
-        const currentExpiry = current?.plan_expires_at && Date.parse(current.plan_expires_at) > Date.now() ? Date.parse(current.plan_expires_at) : Date.now();
-        const nextExpiry = new Date(currentExpiry + 30 * 86400000).toISOString();
-        await env.DB.batch([
-          env.DB.prepare('UPDATE subscription_payments SET status=?,paid_at=?,updated_at=? WHERE id=? AND status<>?').bind('paid', payment.date_approved || now, now, record.id, 'paid'),
-          env.DB.prepare('UPDATE users SET plan=?,plan_expires_at=?,status=? WHERE id=? AND tenant_id=?').bind(record.plan, nextExpiry, 'active', record.user_id, record.tenant_id),
-          env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), record.tenant_id, record.user_id, 'subscription.pix.approved', JSON.stringify({ paymentId: dataId, plan: record.plan, expiresAt: nextExpiry }), now)
-        ]);
+      if (payment.status === 'approved' && !['paid', 'paid_pending_approval'].includes(record.status)) {
+        const definition = await env.DB.prepare('SELECT duration_days AS durationDays,perpetual FROM plan_catalog WHERE code=?').bind(record.plan).first<{ durationDays: number | null; perpetual: number }>();
+        if (definition?.perpetual || record.plan === 'VIP') {
+          await env.DB.batch([
+            env.DB.prepare('UPDATE subscription_payments SET status=?,paid_at=?,updated_at=? WHERE id=? AND status=?').bind('paid_pending_approval', payment.date_approved || now, now, record.id, record.status),
+            env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), record.tenant_id, record.user_id, 'subscription.vip.awaiting_approval', JSON.stringify({ paymentId: dataId, plan: record.plan, activationWindowHours: 24 }), now)
+          ]);
+        } else {
+          const current = await env.DB.prepare('SELECT plan_expires_at FROM users WHERE id=? AND tenant_id=?').bind(record.user_id, record.tenant_id).first<{ plan_expires_at: string | null }>();
+          const currentExpiry = current?.plan_expires_at && Date.parse(current.plan_expires_at) > Date.now() ? Date.parse(current.plan_expires_at) : Date.now();
+          const nextExpiry = new Date(currentExpiry + Number(definition?.durationDays || 30) * 86400000).toISOString();
+          await env.DB.batch([
+            env.DB.prepare('UPDATE subscription_payments SET status=?,paid_at=?,updated_at=? WHERE id=? AND status=?').bind('paid', payment.date_approved || now, now, record.id, record.status),
+            env.DB.prepare('UPDATE users SET plan=?,plan_expires_at=?,status=? WHERE id=? AND tenant_id=?').bind(record.plan, nextExpiry, 'active', record.user_id, record.tenant_id),
+            env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), record.tenant_id, record.user_id, 'subscription.payment.approved', JSON.stringify({ paymentId: dataId, plan: record.plan, expiresAt: nextExpiry }), now)
+          ]);
+        }
       } else if (payment.status && ['rejected', 'cancelled', 'refunded', 'charged_back'].includes(payment.status) && record.status !== 'paid') {
         await env.DB.prepare('UPDATE subscription_payments SET status=?,updated_at=? WHERE id=? AND status<>?').bind(payment.status, now, record.id, 'paid').run();
       }
@@ -171,8 +179,8 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     }
     if (url.pathname === '/api/v1/account/checkout' && request.method === 'POST') {
       const context = await requireTenant(request, env); const input = await body(request); const plan = adminPlan(input.plan);
-      if (!plan || !['PRO', 'BUSINESS'].includes(plan)) return json({ error: 'Escolha um plano PRO ou BUSINESS.' }, 400);
-      const selectedPlan = plan as 'PRO' | 'BUSINESS';
+      if (!plan) return json({ error: 'Escolha um plano válido.' }, 400);
+      const selectedPlan = plan;
       const mp = await mercadoPagoConfig(env); if (!mp.accessToken) return json({ error: 'Mercado Pago ainda não está configurado no servidor.' }, 503);
       const planDefinition = await env.DB.prepare('SELECT amount_cents AS amountCents,active FROM plan_catalog WHERE code=?').bind(selectedPlan).first<{ amountCents: number; active: number }>();
       const amount = Number(planDefinition?.amountCents || 0) / 100; if (!planDefinition || !planDefinition.active || !Number.isFinite(amount) || amount <= 0) return json({ error: 'O valor deste plano ainda não foi configurado.' }, 503);
@@ -193,6 +201,11 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const transactionDetails = (mpBody.point_of_interaction as Record<string, unknown> | undefined)?.transaction_data as Record<string, unknown> | undefined;
       await env.DB.prepare('UPDATE subscription_payments SET provider_reference=?,receipt_url=?,qr_code=?,qr_code_base64=?,updated_at=? WHERE id=?').bind(String(mpBody.id || ''), String(transactionDetails?.ticket_url || ''), String(transactionDetails?.qr_code || ''), String(transactionDetails?.qr_code_base64 || ''), new Date().toISOString(), paymentId).run();
       return json({ ok: true, paymentId, plan: selectedPlan, amount, status: mpBody.status || 'pending', qrCode: transactionDetails?.qr_code || '', qrCodeBase64: transactionDetails?.qr_code_base64 || '', ticketUrl: transactionDetails?.ticket_url || '', expiresAt: dueAt });
+    }
+    if (url.pathname === '/api/v1/account/plans' && request.method === 'GET') {
+      await requireTenant(request, env);
+      const result = await env.DB.prepare('SELECT code,name,amount_cents AS amountCents,duration_days AS durationDays,perpetual,active FROM plan_catalog WHERE active=1 ORDER BY amount_cents,code').all();
+      return json({ plans: result.results.map((plan) => ({ ...plan, amountCents: Number(plan.amountCents || 0), durationDays: plan.durationDays == null ? null : Number(plan.durationDays), perpetual: Boolean(plan.perpetual), active: Boolean(plan.active) })) });
     }
     if (url.pathname === '/api/v1/account/legal' && request.method === 'GET') {
       await requireTenant(request, env);
@@ -282,6 +295,26 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/api/v1/admin/plans' && request.method === 'GET') {
       await requireAdmin(request, env); const result = await env.DB.prepare('SELECT code,name,amount_cents AS amountCents,duration_days AS durationDays,perpetual,active,permissions_json AS permissionsJson,limits_json AS limitsJson,created_at AS createdAt,updated_at AS updatedAt FROM plan_catalog ORDER BY code').all();
       return json({ plans: result.results.map((plan) => ({ ...plan, perpetual: Boolean(plan.perpetual), active: Boolean(plan.active), permissions: jsonObject(plan.permissionsJson), limits: jsonObject(plan.limitsJson) })) });
+    }
+    if (url.pathname === '/api/v1/admin/plan-requests' && request.method === 'GET') {
+      await requireAdmin(request, env);
+      const result = await env.DB.prepare(`SELECT sp.id,sp.tenant_id AS tenantId,sp.user_id AS userId,sp.plan,sp.amount_cents AS amountCents,sp.currency,sp.status,sp.provider,sp.provider_reference AS providerReference,sp.paid_at AS paidAt,sp.created_at AS createdAt,u.name,u.email FROM subscription_payments sp JOIN users u ON u.id=sp.user_id AND u.tenant_id=sp.tenant_id WHERE sp.status='paid_pending_approval' ORDER BY sp.paid_at DESC`).all();
+      return json({ requests: result.results });
+    }
+    if (url.pathname.startsWith('/api/v1/admin/plan-requests/') && request.method === 'POST') {
+      const context = await requireAdmin(request, env); const parts = url.pathname.split('/'); const requestId = parts[parts.length - 2]; const action = parts[parts.length - 1];
+      if (action !== 'approve' || !requestId) return json({ error: 'Ação inválida.' }, 400);
+      const payment = await env.DB.prepare('SELECT id,tenant_id,user_id,plan,status FROM subscription_payments WHERE id=?').bind(requestId).first<{ id:string; tenant_id:string; user_id:string; plan:string; status:string }>();
+      if (!payment || payment.status !== 'paid_pending_approval') return json({ error: 'Solicitação não encontrada ou já processada.' }, 404);
+      const definition = await env.DB.prepare('SELECT duration_days AS durationDays,perpetual FROM plan_catalog WHERE code=? AND active=1').bind(payment.plan).first<{ durationDays:number|null; perpetual:number }>();
+      if (!definition) return json({ error: 'Plano não encontrado ou desativado.' }, 409);
+      const now = new Date().toISOString(); const expiry = definition.perpetual ? null : new Date(Date.now() + Number(definition.durationDays || 30) * 86400000).toISOString();
+      await env.DB.batch([
+        env.DB.prepare('UPDATE users SET plan=?,plan_expires_at=?,status=? WHERE id=? AND tenant_id=?').bind(payment.plan, expiry, 'active', payment.user_id, payment.tenant_id),
+        env.DB.prepare('UPDATE subscription_payments SET status=?,updated_at=? WHERE id=? AND status=?').bind('paid', now, payment.id, 'paid_pending_approval'),
+        env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), payment.tenant_id, context.userId, 'admin.subscription.approved', JSON.stringify({ paymentId: payment.id, userId: payment.user_id, plan: payment.plan, perpetual: Boolean(definition.perpetual) }), now)
+      ]);
+      return json({ ok: true, plan: payment.plan, planExpiresAt: expiry });
     }
     if (url.pathname === '/api/v1/admin/plans' && request.method === 'POST') {
       const context = await requireAdmin(request, env); const input = await body(request); const code = String(input.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32); const name = String(input.name || code).trim().slice(0, 80); const amountCents = Math.max(0, Math.round(Number(input.amountCents || 0))); const perpetual = input.perpetual === true || input.perpetual === 'true'; const durationDays = perpetual ? null : Math.max(1, Math.min(3650, Number(input.durationDays || 30))); const now = new Date().toISOString();
