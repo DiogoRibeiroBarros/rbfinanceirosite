@@ -11,7 +11,7 @@ type Pending = { id: string; secret_hash: string; tenant_id: string; user_id: st
 const now = () => new Date().toISOString();
 const hash = async (value: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map(x => x.toString(16).padStart(2, '0')).join('');
 const randomSecret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-const json = (value: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra } });
+const json = (value: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', ...extra } });
 function fail(message: string, status = 400, reason = 'request_failed'): never { throw json({ ok: false, error: message, message, reason }, status); }
 function sameOrigin(request: Request) {
   const origin = request.headers.get('origin');
@@ -35,6 +35,37 @@ function financialCount(value: Record<string, unknown>): number {
   const home = shared.homeExpenses as Record<string,unknown> | undefined;
   return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce((total, key) => total + (Array.isArray(shared[key]) ? shared[key].length : 0), 0) + ['residents','bills','residentDebts'].reduce((total,key)=>total+(home && Array.isArray(home[key]) ? home[key].length : 0),0);
 }
+type PlanPolicy = { permissions: Record<string, unknown>; limits: Record<string, unknown> };
+async function planPolicy(env: Env, tenantId: string): Promise<PlanPolicy | null> {
+  const row = await env.DB.prepare("SELECT p.permissions_json,p.limits_json FROM users u JOIN plan_catalog p ON p.code=u.plan AND p.active=1 WHERE u.tenant_id=? AND u.status='active' LIMIT 1").bind(tenantId).first<{ permissions_json: string; limits_json: string }>();
+  if (!row) return null;
+  try {
+    const permissions = JSON.parse(row.permissions_json || '{}');
+    const limits = JSON.parse(row.limits_json || '{}');
+    return { permissions: permissions && typeof permissions === 'object' ? permissions : {}, limits: limits && typeof limits === 'object' ? limits : {} };
+  } catch { return null; }
+}
+function collectionCount(value: Record<string, unknown>, keys: string[]): number {
+  const shared = value.sharedData as Record<string, unknown> | undefined;
+  const home = shared?.homeExpenses as Record<string, unknown> | undefined;
+  return keys.reduce((total, key) => {
+    const source = ['residents', 'bills', 'residentDebts'].includes(key) ? home : shared;
+    return total + (source && Array.isArray(source[key]) ? source[key].length : 0);
+  }, 0);
+}
+function enforcePlanPolicy(policy: PlanPolicy | null, before: Record<string, unknown> | null, after: Record<string, unknown>): string | null {
+  if (!policy) return 'O plano da conta não está configurado. A alteração foi preservada localmente.';
+  const groups: Record<string, string[]> = { entries: ['entries', 'bankTransactions', 'invoicePayments', 'salaryRecords', 'bills', 'residentDebts'], accounts: ['bankAccounts'], cards: ['cards', 'cardTransactions'], loans: ['loans'], subscriptions: ['subscriptions'], investments: ['investments', 'investmentMovements'], savings: ['savingsBoxes', 'savingsMovements'], residents: ['residents'] };
+  for (const [feature, keys] of Object.entries(groups)) {
+    const next = collectionCount(after, keys), previous = before ? collectionCount(before, keys) : 0;
+    if (next <= previous) continue;
+    const allowed = policy.permissions.all === true || policy.permissions[feature] === true;
+    if (!allowed) return `O plano atual não permite o recurso ${feature}. Faça upgrade para continuar.`;
+    const limit = Number(policy.limits[feature]);
+    if (Number.isFinite(limit) && limit >= 0 && next > limit) return `O limite do plano para ${feature} foi atingido.`;
+  }
+  return null;
+}
 function revision(env: Env, tenantId: string, version?: number) {
   return env.DB.prepare('INSERT OR IGNORE INTO tenant_profile_revisions (tenant_id,version,payload_json,saved_at,device_id) SELECT tenant_id,version,payload_json,updated_at,device_id FROM tenant_profile_stores WHERE tenant_id=? AND payload_json IS NOT NULL' + (version === undefined ? '' : ' AND version=?')).bind(...(version === undefined ? [tenantId] : [tenantId,version]));
 }
@@ -52,6 +83,10 @@ export async function importMobileStore(env: Env, tenantId: string, payload: unk
   if (!validStore(payload)) fail('Base financeira inválida.');
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > 900000) fail('A base excede 900 KB. Nenhum dado foi importado.', 413);
   const current = await readStore(env, tenantId);
+  let previousSnapshot: Record<string, unknown> | null = null;
+  try { previousSnapshot = current.payload_json ? JSON.parse(current.payload_json) as Record<string, unknown> : null; } catch { previousSnapshot = null; }
+  const policyError = enforcePlanPolicy(await planPolicy(env, tenantId), previousSnapshot, payload as Record<string, unknown>);
+  if (policyError) fail(policyError, 403, 'plan_restricted');
   if (current.payload_json && financialCount(JSON.parse(current.payload_json)) > 0 && financialCount(payload) === 0) fail('Uma base vazia não pode substituir seus dados. A base anterior foi preservada.', 409, 'data_protected');
   await env.DB.batch([revision(env, tenantId), legacy, env.DB.prepare("INSERT INTO tenant_profile_stores (tenant_id,payload_json,version,updated_at,device_id) VALUES (?,?,1,?,'site') ON CONFLICT(tenant_id) DO UPDATE SET payload_json=excluded.payload_json,version=tenant_profile_stores.version+1,updated_at=excluded.updated_at,device_id='site',last_operation_id=NULL").bind(tenantId, JSON.stringify(payload), now())]);
 }
@@ -64,6 +99,10 @@ async function writeStore(env: Env, tenantId: string, deviceId: string, operatio
   const payload = JSON.stringify(snapshot);
   if (new TextEncoder().encode(payload).byteLength > 900000) return { operationId, status: 'REJECTED', message: 'A base excede 900 KB.' };
   const before = await readStore(env, tenantId);
+  let previousSnapshot: Record<string, unknown> | null = null;
+  try { previousSnapshot = before.payload_json ? JSON.parse(before.payload_json) as Record<string, unknown> : null; } catch { previousSnapshot = null; }
+  const policyError = enforcePlanPolicy(await planPolicy(env, tenantId), previousSnapshot, snapshot);
+  if (policyError) return { operationId, status: 'REJECTED', reason: 'plan_restricted', message: policyError };
   if (before.version === Number(operation.baseVersion) && before.payload_json && financialCount(JSON.parse(before.payload_json)) > 0 && financialCount(snapshot) === 0) return { operationId, status: 'CONFLICT', reason: 'data_protected', serverVersion: before.version, serverData: JSON.parse(before.payload_json), message: 'Uma base vazia não pode substituir seus dados. Reabra a base do servidor; os dados foram preservados.' };
   const version = Number(operation.baseVersion) + 1, timestamp = now();
   // Compare-and-swap + receipt + legacy mirror in a single D1 transaction.

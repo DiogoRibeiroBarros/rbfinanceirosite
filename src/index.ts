@@ -4,7 +4,7 @@ export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; M
 export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
 
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' } });
 const tokenHash = async (value: string) => { const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)); return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join(''); };
 const bearer = (request: Request) => request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
 const id = () => crypto.randomUUID();
@@ -59,7 +59,12 @@ export class TenantSyncCoordinator {
 
 export default { async fetch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } });
+  if (request.method === 'OPTIONS') {
+    const origin = request.headers.get('origin');
+    const headers: Record<string, string> = { 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS', 'access-control-max-age': '600' };
+    if (origin && origin === new URL(request.url).origin) { headers['access-control-allow-origin'] = origin; headers.vary = 'Origin'; }
+    return new Response(null, { headers });
+  }
   try {
     const mobile = await mobileRoutes(request, env, requireTenant);
     if (mobile) return mobile;

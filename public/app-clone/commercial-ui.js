@@ -4,7 +4,7 @@
  var bridge=window.RBWebAccount||(window.rbDesktop&&window.rbDesktop.commercial);
  function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
  function date(v){return v?new Date(v).toLocaleDateString('pt-BR'):'—';}
- function can(feature){return !bridge||bridge.isWeb||!!(state&&state.license&&state.license.entitlements&&state.license.entitlements.features[feature]);}
+ function can(feature){return !bridge||!!(state&&state.license&&state.license.entitlements&&((state.license.entitlements.features.all===true)||state.license.entitlements.features[feature]===true));}
  function notify(){window.dispatchEvent(new CustomEvent('rb-commercial-changed'));}
  async function update(){if(!bridge)return;try{state=await bridge.call('status');notify();}catch(error){state=state||{configured:true,license:{plan:'FREE',entitlements:{features:{},limits:{}}},message:error.message};notify();}}
  function authForm(){
