@@ -204,8 +204,8 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     }
     if (url.pathname === '/api/v1/account/plans' && request.method === 'GET') {
       await requireTenant(request, env);
-      const result = await env.DB.prepare('SELECT code,name,amount_cents AS amountCents,duration_days AS durationDays,perpetual,active FROM plan_catalog WHERE active=1 ORDER BY amount_cents,code').all();
-      return json({ plans: result.results.map((plan) => ({ ...plan, amountCents: Number(plan.amountCents || 0), durationDays: plan.durationDays == null ? null : Number(plan.durationDays), perpetual: Boolean(plan.perpetual), active: Boolean(plan.active) })) });
+      const result = await env.DB.prepare('SELECT code,name,amount_cents AS amountCents,duration_days AS durationDays,perpetual,active,permissions_json AS permissionsJson,limits_json AS limitsJson FROM plan_catalog WHERE active=1 ORDER BY amount_cents,code').all();
+      return json({ plans: result.results.map((plan) => ({ ...plan, amountCents: Number(plan.amountCents || 0), durationDays: plan.durationDays == null ? null : Number(plan.durationDays), perpetual: Boolean(plan.perpetual), active: Boolean(plan.active), permissions: jsonObject(plan.permissionsJson), limits: jsonObject(plan.limitsJson) })) });
     }
     if (url.pathname === '/api/v1/account/legal' && request.method === 'GET') {
       await requireTenant(request, env);

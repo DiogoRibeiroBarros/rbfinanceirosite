@@ -27,6 +27,21 @@
 .rb-account-dialog .rb-plan-choice > small { color:var(--muted); }
 .rb-account-dialog .rb-plan-choice .row { margin-top:2px; }
 .rb-account-dialog .rb-plan-choice button { flex:1 1 90px; min-height:40px; }
+.commercial-account-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.commercial-account-actions > div { display:grid; gap:8px; padding:14px; border:1px solid var(--line); border-radius:16px; background:rgba(255,255,255,.025); }
+.commercial-account-actions .row { gap:8px; }
+.plan-catalog-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; margin:18px 0 22px; }
+.plan-catalog-card { display:grid; gap:8px; padding:20px; border:1px solid var(--line); border-radius:18px; background:var(--panel); }
+.plan-catalog-card.current { border-color:var(--gold); box-shadow:0 0 0 1px rgba(244,198,81,.18); }
+.plan-catalog-card h3 { margin:0; font-size:22px; }
+.plan-price { font-size:24px; color:var(--text); }
+.plan-catalog-card small { color:var(--muted); }
+.plan-action { margin-top:8px; }
+.table-scroll { overflow:auto; }
+.table-scroll .table { min-width:620px; }
+.dda-status { display:grid; gap:5px; padding:14px 16px; margin:16px 0; border:1px solid rgba(244,198,81,.3); border-radius:14px; background:rgba(244,198,81,.07); }
+.dda-status span { color:var(--muted); font-size:13px; }
+@media (max-width:700px) { .commercial-account-actions { grid-template-columns:1fr; } }
 @media (max-width:560px) {
   .rb-account-dialog .rb-plan-choice { flex-basis:100%; }
   .rb-payment-history { max-height:180px; }

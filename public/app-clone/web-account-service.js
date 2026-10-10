@@ -175,6 +175,7 @@
   async function call(action, data) {
     data = data || {};
     if (action === 'status') return refresh();
+    if (action === 'plans-data') { var catalog = await request('/api/v1/account/plans'); var subscription = await request('/api/v1/account/subscription'); return { plans: catalog.plans || [], payments: subscription.payments || [] }; }
     if (action === 'refresh') { var state = await refresh(); state.message = 'Licença atualizada'; return state; }
     if (action === 'logout') {
       try { await request('/api/v1/auth/logout', {}); }

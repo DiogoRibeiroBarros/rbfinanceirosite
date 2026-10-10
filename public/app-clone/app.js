@@ -22,6 +22,7 @@
     { id: 'invoices', title: 'Faturas', subtitle: 'Faturas abertas, pagamentos e vencimentos', icon: '📄' },
     { id: 'store-credit', title: 'Crediários', subtitle: 'Compras parceladas em lojas e parcelas a vencer', icon: '🛍️' },
     { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e preparação para DDA', icon: '🧾' },
+    { id: 'dda', title: 'DDA — Boletos Bancários', subtitle: 'Consulta autorizada e organização de boletos', icon: '🏦' },
     { id: 'salary', title: 'Salário', subtitle: 'Salário bruto, proventos, descontos e líquido', icon: '💵' },
     { id: 'loans', title: 'Empréstimos', subtitle: 'Controle de parcelas a pagar e a receber', icon: '🏦' },
     { id: 'subscriptions', title: 'Assinaturas', subtitle: 'Aplicativos, jogos, streaming e recorrências', icon: '🔄' },
@@ -30,6 +31,8 @@
     { id: 'institutions', title: 'Instituições', subtitle: 'Bancos, cores, logotipos e identificação automática', icon: '🏛️' },
     { id: 'reports', title: 'Relatórios', subtitle: 'PDFs completos por módulo e competência', icon: '📊' },
     { id: 'account', title: 'Minha conta', subtitle: 'Conta RB, licença e dispositivos', icon: '👤' },
+    { id: 'plans', title: 'Planos e assinaturas', subtitle: 'Catálogo, recursos e contratação', icon: '⭐' },
+    { id: 'billing', title: 'Faturamento', subtitle: 'Cobranças, pagamentos e comprovantes', icon: '💰' },
     { id: 'settings', title: 'Configurações', subtitle: 'Preferências, aparência e backups', icon: '⚙️' },
     { id: 'help', title: 'Help', subtitle: 'Tutorial completo para utilizar o sistema', icon: '❓' }
   ];
@@ -1254,7 +1257,7 @@
     var screen = screens.find(function(s){ return s.id === activeScreen; }) || screens[0];
     $('screen-title').textContent = screen.pageTitle || screen.title;
     $('screen-subtitle').textContent = screen.subtitle;
-    var monthHidden = ['account','settings','help','institutions','categories','subscriptions','store-credit','bills'].indexOf(activeScreen) >= 0;
+    var monthHidden = ['account','plans','billing','dda','settings','help','institutions','categories','subscriptions','store-credit','bills'].indexOf(activeScreen) >= 0;
     ['prev-month','month-label','next-month'].forEach(function(id){ var control=$(id); if(control) control.hidden=monthHidden; });
     $('month-label').textContent = monthTitle(selectedMonth);
     var html = renderActiveScreenHtml();
@@ -1273,6 +1276,7 @@
     if (activeScreen === 'invoices') html = renderInvoices();
     if (activeScreen === 'store-credit') html = renderStoreCredits();
     if (activeScreen === 'bills') html = renderBills();
+    if (activeScreen === 'dda') html = renderDdaModule();
     if (activeScreen === 'salary') html = renderSalary();
     if (activeScreen === 'loans') html = renderLoans();
     if (activeScreen === 'subscriptions') html = renderSubscriptions();
@@ -1283,6 +1287,8 @@
     if (activeScreen === 'settings') html = renderSettings();
     if (activeScreen === 'help') html = renderHelp();
     if (activeScreen === 'account') html = root.RBCommercial ? root.RBCommercial.render() : ''; 
+    if (activeScreen === 'plans') html = root.RBCommercial ? root.RBCommercial.page('plans') : '';
+    if (activeScreen === 'billing') html = root.RBCommercial ? root.RBCommercial.page('billing') : '';
     return html;
   }
   function metricCard(label, value, cls, detail) {
@@ -1290,6 +1296,13 @@
   }
   function empty(icon, title, text) {
     return '<div class="empty"><span class="empty-icon">' + icon + '</span><strong>' + escapeHtml(title) + '</strong><p>' + escapeHtml(text) + '</p></div>';
+  }
+  function renderDdaModule() {
+    return '<div class="page-head"><div><span class="settings-kicker">CONFIGURAÇÕES · INTEGRAÇÕES</span><h2>DDA — Boletos Bancários</h2><p class="card-subtitle">Configure uma conexão bancária autorizada para consultar boletos do seu CPF ou CNPJ.</p></div><button class="secondary-btn" data-action="dda-sync">Sincronizar agora</button></div>'+
+      '<section class="grid grid-4 banking-kpis">'+metricCard('Boletos encontrados','—','muted','Integração não configurada')+metricCard('A vencer','—','muted','Aguardando provedor')+metricCard('Vencidos','—','muted','Aguardando provedor')+metricCard('Total pendente','—','muted','Nenhuma consulta realizada')+'</section>'+ 
+      '<div class="settings-tabs dda-tabs"><button class="settings-tab active" type="button">Configuração</button><button class="settings-tab" type="button">Boletos</button><button class="settings-tab" type="button">Sincronização</button><button class="settings-tab" type="button">Regras financeiras</button></div>'+ 
+      '<section class="card settings-section"><div class="settings-heading"><div><span class="settings-kicker">CONEXÃO DDA</span><h3 class="card-title">Integração bancária individual</h3><p class="card-subtitle">Cada usuário conecta seu próprio banco. O RB Gestão não armazena senhas bancárias e não realiza pagamentos.</p></div><span class="settings-icon">🏦</span></div><div class="dda-status"><strong>Integração não configurada</strong><span>Consulta real depende de um provedor DDA compatível e autorizado.</span></div><div class="form-grid"><label class="setting-row"><span><strong>Instituição ou provedor</strong><small>Nenhum provedor conectado</small></span><select class="select" disabled><option>Aguardando integração bancária</option></select></label><label class="setting-row"><span><strong>CPF ou CNPJ autorizado</strong><small>Será usado somente no fluxo de consentimento.</small></span><input class="input" placeholder="Configure no provedor" disabled></label></div><div class="row wrap settings-actions"><button class="lime-btn" disabled>Conectar instituição</button><button class="secondary-btn" data-action="dda-manual-import">Importar boleto manualmente</button></div><p class="form-note">Encontrar um boleto nunca autoriza seu pagamento. A importação manual aceita apenas dados fornecidos pelo próprio usuário.</p></section>'+ 
+      '<section class="card settings-section"><div class="settings-heading"><div><span class="settings-kicker">BOLETOS DISPONÍVEIS</span><h3 class="card-title">Nenhum boleto consultado</h3><p class="card-subtitle">Quando uma integração legítima estiver ativa, os títulos aparecerão aqui com origem, vencimento e situação.</p></div></div><div class="empty"><span class="empty-icon">🧾</span><strong>Integração não configurada</strong><p>Não há dados bancários disponíveis para consulta.</p></div></section>';
   }
   function dashboardHealth(d) {
     if (d.expectedBalance < 0) return { title: 'Atenção ao saldo previsto', text: 'O mês está projetado para fechar negativo. Revise despesas, assinaturas e parcelas antes do vencimento.', cls: 'red' };
@@ -2149,7 +2162,7 @@
 
   // Each tab owns its DOM. No positional CSS selectors or hidden sibling panels.
   function renderSettings() {
-    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros' };
+    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros', dda:'DDA — Boletos' };
     if (!Object.prototype.hasOwnProperty.call(tabs, settingsTab)) settingsTab = 'system';
     var panel = '';
     switch (settingsTab) {
@@ -2157,6 +2170,7 @@
       case 'appearance': panel = renderAppearanceSettings(); break;
       case 'backup': panel = renderBackupSettings(); break;
       case 'registrations': panel = renderProfilePermissionsSettings() || '<section class="card settings-section permissions-settings-card"><h2>Perfis e permissões</h2><p>Somente o administrador pode gerenciar os perfis e as permissões.</p></section>'; break;
+      case 'dda': panel = renderDdaModule(); break;
     }
     var tabsHtml = Object.keys(tabs).map(function(id) {
       return '<button type="button" role="tab" id="settings-tab-'+id+'" aria-controls="settings-panel" aria-selected="'+(settingsTab===id)+'" class="settings-tab '+(settingsTab===id?'active':'')+'" data-action="settings-tab" data-tab="'+id+'">'+tabs[id]+'</button>';
@@ -2874,7 +2888,9 @@
     if (action === 'approve-pairing' || action === 'deny-pairing') return decidePairing(btn.getAttribute('data-request-id'), action === 'approve-pairing');
     if (action === 'set-device-status') return setDeviceStatus(btn.getAttribute('data-device-id'), btn.getAttribute('data-device-status'));
     if (action === 'unlink-remote-device') return confirmAction('Desvincular dispositivo','Você precisará parear novamente para acessar este computador.',function(){fetch('/v1/pairing/unlink',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(response){if(response.ok)location.replace('/pair');else toast('Não foi possível desvincular.');}).catch(function(){toast('Conexão indisponível.');});});
-    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
+    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','dda'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
+    if (action === 'dda-sync') return toast('Integração DDA não configurada. Conecte um provedor bancário autorizado para sincronizar títulos reais.');
+    if (action === 'dda-manual-import') return toast('Importação manual de boletos será habilitada na próxima etapa, com validação da linha digitável.');
     if (action === 'check-for-updates') return checkForUpdates(false);
     if (action === 'force-update') return checkForUpdates(true);
     if (action === 'verify-update-modal') return checkForUpdates(false);
