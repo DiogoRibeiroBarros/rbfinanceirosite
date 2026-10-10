@@ -5,6 +5,7 @@ export type TenantContext = { userId: string; tenantId: string; role: string; se
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' } });
+const errorHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' };
 const tokenHash = async (value: string) => { const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)); return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join(''); };
 const bearer = (request: Request) => request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
 const id = () => crypto.randomUUID();
@@ -47,10 +48,10 @@ async function tenantContext(request: Request, env: Env): Promise<TenantContext 
   const row = await env.DB.prepare("SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='active' AND t.status='active'").bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>();
   return row ? { userId: row.user_id, tenantId: row.tenant_id, role: row.role, sessionId: row.session_id } : null;
 }
-const requireTenant = async (request: Request, env: Env) => { const context = await tenantContext(request, env); if (!context) throw new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: { 'content-type': 'application/json' } }); return context; };
+const requireTenant = async (request: Request, env: Env) => { const context = await tenantContext(request, env); if (!context) throw new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: errorHeaders }); return context; };
 const requireAdmin = async (request: Request, env: Env) => {
   const context = await requireTenant(request, env);
-  if (context.role !== 'admin') throw new Response(JSON.stringify({ error: 'Acesso administrativo necessário.' }), { status: 403, headers: { 'content-type': 'application/json' } });
+  if (context.role !== 'admin') throw new Response(JSON.stringify({ error: 'Acesso administrativo necessário.' }), { status: 403, headers: errorHeaders });
   return context;
 };
 
