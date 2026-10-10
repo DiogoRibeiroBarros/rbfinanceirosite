@@ -126,18 +126,20 @@
       var value = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: p.currency || 'BRL' }).format(p.amount_cents / 100);
       return '<div class="rb-account-device"><div><strong>' + esc(p.plan) + ' · ' + esc(value) + '</strong><small>' + esc(p.status) + ' · ' + formatDate(p.paid_at || p.due_at) + '</small></div></div>';
     }).join('') : '<p>Nenhum pagamento registrado para esta conta.</p>';
-    html += '<button type="button" class="primary-btn" data-checkout>Consultar assinatura PRO</button><p class="commercial-form-error" role="alert" hidden></p>';
+    html += '<div class="row wrap"><button type="button" class="primary-btn" data-checkout="pix">Pagar PRO com Pix</button><button type="button" class="secondary-btn" data-checkout="card">Pagar PRO com cartão</button></div><p class="commercial-form-error" role="alert" hidden></p>';
     var view = modal('Meu plano e pagamentos', html);
-    view.querySelector('[data-checkout]').onclick = async function () {
-      var button=view.querySelector('[data-checkout]'); button.disabled=true;
+    view.querySelectorAll('[data-checkout]').forEach(function (button) { button.onclick = async function () {
+      view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = true; });
       try {
-        var result = await request('/api/v1/account/checkout', { plan: 'PRO' });
+        var method = button.getAttribute('data-checkout');
+        var result = await request('/api/v1/account/checkout', { plan: 'PRO', paymentMethod: method });
+        if (result.checkoutUrl) { root.open(result.checkoutUrl, '_blank', 'noopener,noreferrer'); view.querySelector('.commercial-form-error').textContent = 'Checkout de cartão aberto em uma nova aba. A licença será renovada após a confirmação.'; view.querySelector('.commercial-form-error').hidden = false; view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = false; }); return; }
         var qr = /^[A-Za-z0-9+/=\s]+$/.test(String(result.qrCodeBase64||'')) ? '<img class="rb-pix-qr" alt="QR Code Pix" src="data:image/png;base64,'+esc(result.qrCodeBase64)+'">' : '';
         var code=esc(result.qrCode||'');
         view.querySelector('.rb-account-dialog-body').innerHTML='<h3>Pix gerado</h3><p>Escaneie o QR Code ou copie o código Pix. A licença será renovada automaticamente após a confirmação do Mercado Pago.</p>'+qr+(code?'<label>Copia e cola<input class="input" readonly value="'+code+'"></label>':'')+'<p role="status" class="commercial-form-error">Aguardando confirmação do pagamento…</p><button type="button" class="secondary-btn" data-close>Fechar</button>';
         view.querySelector('[data-close]').onclick=function(){view.close();};
-      } catch (error) { formError(view.querySelector('[role="alert"]'), error); button.disabled=false; }
-    };
+      } catch (error) { formError(view.querySelector('[role="alert"]'), error); view.querySelectorAll('[data-checkout]').forEach(function (item) { item.disabled = false; }); }
+    }; });
   }
   function importData() {
     var view = modal('Importar dados locais', '<p>Selecione o arquivo JSON exportado pelo RB Gestão para Windows. Os dados serão importados para a conta autenticada.</p><form class="rb-account-form"><label>Arquivo do aplicativo desktop<input class="input" name="file" type="file" accept="application/json,.json" required></label><p class="commercial-form-error" role="status" hidden></p><button class="primary-btn" type="submit">Importar dados locais</button></form>');

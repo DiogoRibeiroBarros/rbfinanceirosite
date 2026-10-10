@@ -7,6 +7,7 @@
     clients: [],
     devices: [],
     plans: [],
+    mercadopago: null,
     search: '',
     plan: 'ALL'
   };
@@ -32,10 +33,11 @@
   }
 
   async function refreshAdminData() {
-    const [clients, devices, plans] = await Promise.all([api('/api/v1/admin/clients'), api('/api/v1/admin/devices'), api('/api/v1/admin/plans')]);
+    const [clients, devices, plans, mercadopago] = await Promise.all([api('/api/v1/admin/clients'), api('/api/v1/admin/devices'), api('/api/v1/admin/plans'), api('/api/v1/admin/mercadopago')]);
     state.clients = clients.clients || [];
     state.devices = devices.devices || [];
     state.plans = plans.plans || [];
+    state.mercadopago = mercadopago;
   }
 
   function filteredClients() {
@@ -68,7 +70,7 @@
 
   function requests() { return head('SOLICITAÇÕES', 'Aprovações pendentes', 'As solicitações de dispositivos permanecem isoladas na conta de cada cliente.') + '<div class="card"><p class="muted">A aprovação é feita pelo titular dentro de Minha conta.</p></div>'; }
   function audit() { return head('SEGURANÇA', 'Auditoria', 'Cadastros e alterações administrativas são registrados no banco.') + '<div class="card"><p class="muted">Os eventos administrativos são preservados no histórico de auditoria.</p></div>'; }
-  function settings() { const planRows=state.plans.map((plan)=>`<div class="list-row"><span><strong>${esc(plan.name)}</strong><br><small class="muted">${esc(plan.code)} · ${plan.perpetual?'Vitalício':`${plan.durationDays||30} dias`} · ${(Number(plan.amountCents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</small></span><span class="actions"><span class="status ${plan.active?'ok':'off'}">${plan.active?'Ativo':'Inativo'}</span><button class="btn" data-action="edit-plan" data-id="${esc(plan.code)}">Editar</button>${['FREE','PRO','BUSINESS','VIP'].includes(plan.code)?'':`<button class="btn btn-danger" data-action="delete-plan" data-id="${esc(plan.code)}">Excluir</button>`}</span></div>`).join(''); return head('CONFIGURAÇÕES', 'Preferências do portal', 'Configure segurança, integrações e os planos oferecidos no aplicativo.', '<button class="btn btn-primary" data-action="new-plan">+ Novo plano</button>') + '<div class="grid two"><div class="card"><div class="eyebrow">Planos e permissões</div><h2>Catálogo de planos</h2><p class="muted">Altere valores, validade, limites e permissões. Clientes existentes preservam seus dados.</p><div class="list">'+(planRows||'<p class="muted">Nenhum plano cadastrado.</p>')+'</div></div><div class="card"><div class="eyebrow">Integração</div><h2>API de produção</h2><input value="https://rbfinanceirosite-api.rbgestao.workers.dev" readonly><div class="eyebrow" style="margin-top:20px">Segurança</div><div class="list"><div class="list-row"><span>HTTPS obrigatório</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Isolamento por tenant</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Senhas PBKDF2</span><span class="status ok">Ativo</span></div></div></div></div>'; }
+  function settings() { const planRows=state.plans.map((plan)=>`<div class="list-row"><span><strong>${esc(plan.name)}</strong><br><small class="muted">${esc(plan.code)} · ${plan.perpetual?'Vitalício':`${plan.durationDays||30} dias`} · ${(Number(plan.amountCents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</small></span><span class="actions"><span class="status ${plan.active?'ok':'off'}">${plan.active?'Ativo':'Inativo'}</span><button class="btn" data-action="edit-plan" data-id="${esc(plan.code)}">Editar</button>${['FREE', 'PRO', 'BUSINESS', 'VIP'].includes(plan.code)?'':`<button class="btn btn-danger" data-action="delete-plan" data-id="${esc(plan.code)}">Excluir</button>`}</span></div>`).join(''); const mp=state.mercadopago||{}; const mpStatus=mp.configured?"Ativa":"Pendente", pixStatus=mp.pixEnabled?"Aceito":"Desativado", cardStatus=mp.cardEnabled?"Aceito":"Desativado"; return head('CONFIGURAÇÕES', 'Preferências do portal', 'Configure segurança, pagamentos e os planos oferecidos no aplicativo.', '<button class="btn btn-primary" data-action="new-plan">+ Novo plano</button>') + `<div class="grid two"><div class="card"><div class="eyebrow">Planos e permissões</div><h2>Catálogo de planos</h2><p class="muted">Altere valores, validade, limites e permissões. Clientes existentes preservam seus dados.</p><div class="list">${planRows||'<p class="muted">Nenhum plano cadastrado.</p>'}</div></div><div class="card"><div class="eyebrow">Mercado Pago</div><h2>Recebimentos</h2><p class="muted">As credenciais são armazenadas criptografadas no servidor e nunca são exibidas novamente.</p><div class="list"><div class="list-row"><span>API configurada</span><span class="status ${mp.configured?'ok':'off'}">${mpStatus}</span></div><div class="list-row"><span>Pix</span><span class="status ${mp.pixEnabled?'ok':'off'}">${pixStatus}</span></div><div class="list-row"><span>Cartão de crédito</span><span class="status ${mp.cardEnabled?'ok':'off'}">${cardStatus}</span></div></div><button class="btn btn-primary" data-action="edit-mercadopago" style="margin-top:16px">Configurar Mercado Pago</button><div class="eyebrow" style="margin-top:24px">Segurança</div><div class="list"><div class="list-row"><span>HTTPS obrigatório</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Isolamento por tenant</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Senhas PBKDF2</span><span class="status ok">Ativo</span></div></div></div></div>`; }
 
   function render() {
     const pages = { overview, clients, licenses, devices, requests, audit, settings };
@@ -91,7 +93,7 @@
 
   function modal(title, body, submit) {
     const wrap = document.createElement('div');
-    wrap.innerHTML = `<div style="position:fixed;inset:0;background:#0009;z-index:15;display:grid;place-items:center;padding:20px;backdrop-filter:blur(7px)"><div class="rb-admin-dialog" role="dialog" aria-modal="true" style="width:min(620px,100%);max-height:calc(100vh - 40px);overflow:auto;background:#151a18;border:1px solid #2b3530;border-radius:18px;padding:24px;box-shadow:0 24px 80px #000"><div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><h2 style="margin:0">${title}</h2><button type="button" class="btn btn-ghost" data-close>Fechar</button></div><div data-modal-error style="display:none;margin:16px 0 0;padding:11px 13px;border-radius:10px;background:#51272b;color:#ffd6d6;font-weight:700"></div><form id="modal-form">${body}<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:22px"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" type="submit">Salvar cliente</button></div></form></div></div>`;
+    wrap.innerHTML = `<div style="position:fixed;inset:0;background:#0009;z-index:15;display:grid;place-items:center;padding:20px;backdrop-filter:blur(7px)"><div class="rb-admin-dialog" role="dialog" aria-modal="true" style="width:min(620px,100%);max-height:calc(100vh - 40px);overflow:auto;background:#151a18;border:1px solid #2b3530;border-radius:18px;padding:24px;box-shadow:0 24px 80px #000"><div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><h2 style="margin:0">${title}</h2><button type="button" class="btn btn-ghost" data-close>Fechar</button></div><div data-modal-error style="display:none;margin:16px 0 0;padding:11px 13px;border-radius:10px;background:#51272b;color:#ffd6d6;font-weight:700"></div><form id="modal-form">${body}<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:22px"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" type="submit">Salvar alterações</button></div></form></div></div>`;
     document.body.appendChild(wrap);
     wrap.querySelectorAll('[data-close]').forEach((button) => { button.onclick = () => wrap.remove(); });
     const form = wrap.querySelector('form');
@@ -99,7 +101,7 @@
       event.preventDefault();
       const error = wrap.querySelector('[data-modal-error]'); const save = form.querySelector('[type="submit"]');
       error.style.display = 'none'; save.disabled = true; save.textContent = 'Salvando...';
-      try { await submit(new FormData(form)); wrap.remove(); } catch (failure) { error.textContent = failure.message; error.style.display = 'block'; save.disabled = false; save.textContent = 'Salvar cliente'; }
+      try { await submit(new FormData(form)); wrap.remove(); } catch (failure) { error.textContent = failure.message; error.style.display = 'block'; save.disabled = false; save.textContent = 'Salvar alterações'; }
     };
     form.querySelector('input,select')?.focus();
   }
@@ -124,6 +126,14 @@
     });
   }
 
+  function openMercadoPago() {
+    const current = state.mercadopago || {};
+    modal('Configurar Mercado Pago', `<div class="form-grid"><div class="wide"><label>Access Token de produção</label><input name="accessToken" type="password" autocomplete="new-password" placeholder="Cole um novo token para substituir o atual"><small class="muted">Deixe vazio para manter o token já salvo.</small></div><div class="wide"><label>Segredo de assinatura do webhook</label><input name="webhookSecret" type="password" autocomplete="new-password" placeholder="Cole um novo segredo para substituir o atual"><small class="muted">Obrigatório para confirmar pagamentos automaticamente.</small></div><div class="wide"><label>URL de notificações</label><input name="notificationUrl" type="url" value="${esc(current.notificationUrl || '')}" required></div><label><input name="pixEnabled" type="checkbox" ${current.pixEnabled !== false ? 'checked' : ''}> Aceitar Pix</label><label><input name="cardEnabled" type="checkbox" ${current.cardEnabled !== false ? 'checked' : ''}> Aceitar cartão de crédito</label></div>`, async (formData) => {
+      await api('/api/v1/admin/mercadopago', { method: 'PUT', data: { accessToken: String(formData.get('accessToken') || ''), webhookSecret: String(formData.get('webhookSecret') || ''), notificationUrl: String(formData.get('notificationUrl') || ''), pixEnabled: formData.get('pixEnabled') === 'on', cardEnabled: formData.get('cardEnabled') === 'on' } });
+      await refreshAdminData(); render(); toast('Configuração do Mercado Pago atualizada.');
+    });
+  }
+
   document.addEventListener('click', async (event) => {
     const page = event.target.closest('[data-page]');
     if (page) { state.page = page.dataset.page; render(); $('#sidebar').classList.remove('open'); return; }
@@ -131,6 +141,7 @@
     const action = button.dataset.action;
     if (action === 'new-client') return openClient(null);
     if (action === 'new-plan') return openPlan(null);
+    if (action === 'edit-mercadopago') return openMercadoPago();
     if (action === 'edit-plan') return openPlan(state.plans.find((plan)=>plan.code===button.dataset.id));
     if (action === 'delete-plan') { const plan=state.plans.find((item)=>item.code===button.dataset.id); if(!plan||!window.confirm(`Excluir o plano ${plan.name}?`))return; button.disabled=true; try { await api(`/api/v1/admin/plans/${encodeURIComponent(plan.code)}`,{method:'DELETE'}); await refreshAdminData(); render(); toast('Plano excluído.'); } catch(error){button.disabled=false;toast(error.message,true);} return; }
     if (action === 'edit-client') return openClient(state.clients.find((client) => client.id === button.dataset.id));

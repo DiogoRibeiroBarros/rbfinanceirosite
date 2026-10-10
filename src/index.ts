@@ -1,5 +1,5 @@
 import { importMobileStore, mobileRoutes } from './mobile';
-export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string };
+export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string };
 
 export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
@@ -17,6 +17,26 @@ const passwordHash = async (password: string, salt = crypto.randomUUID().replace
 const verifyPassword = async (password: string, stored: string) => { const [, salt, expected] = stored.split('$'); return !!salt && !!expected && (await passwordHash(password, salt)).split('$')[2] === expected; };
 const hmacHex = async (secret: string, message: string) => { const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)))].map((b) => b.toString(16).padStart(2, '0')).join(''); };
 const safeEqual = (a: string, b: string) => { if (a.length !== b.length) return false; let result = 0; for (let i = 0; i < a.length; i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i); return result === 0; };
+const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const fromBase64 = (value: string) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+async function configCryptoKey(env: Env) {
+  if (!env.MP_CONFIG_KEY) return null;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(env.MP_CONFIG_KEY));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+async function encryptConfig(env: Env, value: string) {
+  const key = await configCryptoKey(env); if (!key) throw new Error('MP_CONFIG_KEY não configurada.');
+  const iv = crypto.getRandomValues(new Uint8Array(12)); const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(value));
+  return `${base64(iv)}.${base64(new Uint8Array(encrypted))}`;
+}
+async function decryptConfig(env: Env, value?: string | null) {
+  if (!value) return '';
+  try { const key = await configCryptoKey(env); if (!key) return ''; const [iv, encrypted] = value.split('.'); const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(iv) }, key, fromBase64(encrypted)); return new TextDecoder().decode(plain); } catch { return ''; }
+}
+async function mercadoPagoConfig(env: Env) {
+  const row = await env.DB.prepare('SELECT access_token_enc,webhook_secret_enc,notification_url,pix_enabled,card_enabled FROM mercadopago_config WHERE id=1').first<{ access_token_enc: string | null; webhook_secret_enc: string | null; notification_url: string | null; pix_enabled: number; card_enabled: number }>().catch(() => null);
+  return { accessToken: await decryptConfig(env, row?.access_token_enc) || env.MP_ACCESS_TOKEN || '', webhookSecret: await decryptConfig(env, row?.webhook_secret_enc) || env.MP_WEBHOOK_SECRET || '', notificationUrl: row?.notification_url || env.MP_NOTIFICATION_URL || '', pixEnabled: row ? Boolean(row.pix_enabled) : true, cardEnabled: row ? Boolean(row.card_enabled) : true };
+}
 const mercadoPagoPrices = (env: Env) => { try { const value = JSON.parse(String(env.MP_PLAN_PRICES_JSON || '{}')) as Record<string, unknown>; return { PRO: Number(value.PRO || 0), BUSINESS: Number(value.BUSINESS || 0) }; } catch { return { PRO: 0, BUSINESS: 0 }; } };
 const jsonObject = (value: unknown) => { try { const parsed = typeof value === 'string' ? JSON.parse(value) : value; return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}; } catch { return {}; } };
 const mercadoPagoSignatureValid = async (request: Request, secret: string, dataId: string) => { const signature = request.headers.get('x-signature') || ''; const requestId = request.headers.get('x-request-id') || ''; const parts = Object.fromEntries(signature.split(',').map((item) => item.trim().split('=').map(String)).filter((item) => item.length === 2)); const timestamp = String(parts.ts || ''); const received = String(parts.v1 || ''); if (!timestamp || !received || !requestId || !dataId || Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60 * 1000) return false; const manifest = `id:${dataId};request-id:${requestId};ts:${timestamp};`; return safeEqual(await hmacHex(secret, manifest), received); };
@@ -71,10 +91,11 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
     if (url.pathname === '/api/v1/payments/mercadopago/webhook' && request.method === 'POST') {
       const input = await body(request); const dataId = url.searchParams.get('data.id') || String((input.data as Record<string, unknown> | undefined)?.id || '');
-      if (!env.MP_ACCESS_TOKEN || !env.MP_WEBHOOK_SECRET) return json({ error: 'Mercado Pago ainda não configurado.' }, 503);
-      if (!await mercadoPagoSignatureValid(request, env.MP_WEBHOOK_SECRET, dataId)) return json({ error: 'Assinatura de webhook inválida.' }, 401);
+      const mp = await mercadoPagoConfig(env);
+      if (!mp.accessToken || !mp.webhookSecret) return json({ error: 'Mercado Pago ainda não configurado.' }, 503);
+      if (!await mercadoPagoSignatureValid(request, mp.webhookSecret, dataId)) return json({ error: 'Assinatura de webhook inválida.' }, 401);
       if (String(input.type || input.topic || '') !== 'payment' || !dataId) return json({ ok: true });
-      const paymentResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`, { headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}` } });
+      const paymentResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`, { headers: { authorization: `Bearer ${mp.accessToken}` } });
       if (!paymentResponse.ok) return json({ error: 'Não foi possível consultar o pagamento.' }, 502);
       const payment = await paymentResponse.json() as { id?: number; status?: string; transaction_amount?: number; external_reference?: string; date_approved?: string; money_release_date?: string };
       const reference = String(payment.external_reference || '');
@@ -151,15 +172,23 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const context = await requireTenant(request, env); const input = await body(request); const plan = adminPlan(input.plan);
       if (!plan || !['PRO', 'BUSINESS'].includes(plan)) return json({ error: 'Escolha um plano PRO ou BUSINESS.' }, 400);
       const selectedPlan = plan as 'PRO' | 'BUSINESS';
-      if (!env.MP_ACCESS_TOKEN) return json({ error: 'Mercado Pago ainda não está configurado no servidor.' }, 503);
+      const mp = await mercadoPagoConfig(env); if (!mp.accessToken) return json({ error: 'Mercado Pago ainda não está configurado no servidor.' }, 503);
       const planDefinition = await env.DB.prepare('SELECT amount_cents AS amountCents,active FROM plan_catalog WHERE code=?').bind(selectedPlan).first<{ amountCents: number; active: number }>();
       const amount = Number(planDefinition?.amountCents || 0) / 100; if (!planDefinition || !planDefinition.active || !Number.isFinite(amount) || amount <= 0) return json({ error: 'O valor deste plano ainda não foi configurado.' }, 503);
+      const requestedMethod = String(input.paymentMethod || 'pix').toLowerCase();
+      if (!['pix', 'card'].includes(requestedMethod)) return json({ error: 'Forma de pagamento inválida.' }, 400);
+      if (requestedMethod === 'card' && !mp.cardEnabled) return json({ error: 'Pagamento por cartão está desativado pelo administrador.' }, 403);
+      if (requestedMethod === 'pix' && !mp.pixEnabled) return json({ error: 'Pagamento por Pix está desativado pelo administrador.' }, 403);
       const paymentId = id(); const now = new Date().toISOString(); const dueAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); const reference = paymentId;
       await env.DB.prepare('INSERT INTO subscription_payments (id,tenant_id,user_id,plan,amount_cents,currency,status,provider,due_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(paymentId, context.tenantId, context.userId, selectedPlan, Math.round(amount * 100), 'BRL', 'pending', 'mercadopago', dueAt, now, now).run();
-      const notificationUrl = env.MP_NOTIFICATION_URL || `${url.origin}/api/v1/payments/mercadopago/webhook`;
-      const mpResponse = await fetch('https://api.mercadopago.com/v1/payments', { method: 'POST', headers: { authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'content-type': 'application/json', 'x-idempotency-key': paymentId }, body: JSON.stringify({ transaction_amount: amount, description: `RB Gestão ${selectedPlan}`, payment_method_id: 'pix', payer: { email: (await env.DB.prepare('SELECT email FROM users WHERE id=? AND tenant_id=?').bind(context.userId, context.tenantId).first<{ email: string }>())?.email }, external_reference: reference, notification_url: notificationUrl, date_of_expiration: dueAt }) });
+      const payerEmail = (await env.DB.prepare('SELECT email FROM users WHERE id=? AND tenant_id=?').bind(context.userId, context.tenantId).first<{ email: string }>())?.email;
+      const notificationUrl = mp.notificationUrl || `${url.origin}/api/v1/payments/mercadopago/webhook`;
+      const preference = requestedMethod === 'card';
+      const paymentBody = preference ? { items: [{ id: selectedPlan, title: `RB Gestão ${selectedPlan}`, quantity: 1, currency_id: 'BRL', unit_price: amount }], payer: { email: payerEmail }, external_reference: reference, notification_url: notificationUrl, back_urls: { success: `${url.origin}/app-clone/`, pending: `${url.origin}/app-clone/`, failure: `${url.origin}/app-clone/` }, auto_return: 'approved', payment_methods: { installments: 12 } } : { transaction_amount: amount, description: `RB Gestão ${selectedPlan}`, payment_method_id: 'pix', payer: { email: payerEmail }, external_reference: reference, notification_url: notificationUrl, date_of_expiration: dueAt };
+      const mpResponse = await fetch(preference ? 'https://api.mercadopago.com/checkout/preferences' : 'https://api.mercadopago.com/v1/payments', { method: 'POST', headers: { authorization: `Bearer ${mp.accessToken}`, 'content-type': 'application/json', 'x-idempotency-key': paymentId }, body: JSON.stringify(paymentBody) });
       const mpBody = await mpResponse.json().catch(() => ({})) as Record<string, unknown>;
-      if (!mpResponse.ok) { await env.DB.prepare('UPDATE subscription_payments SET status=?,updated_at=? WHERE id=?').bind('failed', new Date().toISOString(), paymentId).run(); return json({ error: 'Mercado Pago recusou a criação do Pix.' }, 502); }
+      if (!mpResponse.ok) { await env.DB.prepare('UPDATE subscription_payments SET status=?,updated_at=? WHERE id=?').bind('failed', new Date().toISOString(), paymentId).run(); return json({ error: `Mercado Pago recusou a criação do pagamento ${preference ? 'com cartão' : 'Pix'}.` }, 502); }
+      if (preference) return json({ ok: true, paymentId, plan: selectedPlan, amount, method: 'card', checkoutUrl: String(mpBody.init_point || mpBody.sandbox_init_point || ''), status: 'pending', expiresAt: dueAt });
       const transactionDetails = (mpBody.point_of_interaction as Record<string, unknown> | undefined)?.transaction_data as Record<string, unknown> | undefined;
       await env.DB.prepare('UPDATE subscription_payments SET provider_reference=?,receipt_url=?,qr_code=?,qr_code_base64=?,updated_at=? WHERE id=?').bind(String(mpBody.id || ''), String(transactionDetails?.ticket_url || ''), String(transactionDetails?.qr_code || ''), String(transactionDetails?.qr_code_base64 || ''), new Date().toISOString(), paymentId).run();
       return json({ ok: true, paymentId, plan: selectedPlan, amount, status: mpBody.status || 'pending', qrCode: transactionDetails?.qr_code || '', qrCodeBase64: transactionDetails?.qr_code_base64 || '', ticketUrl: transactionDetails?.ticket_url || '', expiresAt: dueAt });
@@ -235,6 +264,19 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       const importedStore = profileStore as { sharedData?: unknown };
       const shared = importedStore.sharedData && typeof importedStore.sharedData === 'object' ? importedStore.sharedData as Record<string, unknown> : {};
       return json({ ok: true, tenantId: context.tenantId, recordId, importedCollections: Object.keys(shared).length, importedAt: now });
+    }
+    if (url.pathname === '/api/v1/admin/mercadopago' && request.method === 'GET') {
+      await requireAdmin(request, env); const mp = await mercadoPagoConfig(env); const row = await env.DB.prepare('SELECT access_token_enc,webhook_secret_enc,notification_url,pix_enabled,card_enabled,updated_at FROM mercadopago_config WHERE id=1').first<{ access_token_enc: string | null; webhook_secret_enc: string | null; notification_url: string | null; pix_enabled: number; card_enabled: number; updated_at: string }>().catch(() => null);
+      return json({ configured: Boolean(mp.accessToken && mp.webhookSecret), accessTokenConfigured: Boolean(mp.accessToken), webhookSecretConfigured: Boolean(mp.webhookSecret), notificationUrl: row?.notification_url || env.MP_NOTIFICATION_URL || `${url.origin}/api/v1/payments/mercadopago/webhook`, pixEnabled: mp.pixEnabled, cardEnabled: mp.cardEnabled, updatedAt: row?.updated_at || null, secureStorage: Boolean(env.MP_CONFIG_KEY) });
+    }
+    if (url.pathname === '/api/v1/admin/mercadopago' && request.method === 'PUT') {
+      const context = await requireAdmin(request, env); const input = await body(request); if (!env.MP_CONFIG_KEY) return json({ error: 'Configure primeiro o segredo MP_CONFIG_KEY no Cloudflare para habilitar o armazenamento seguro.' }, 503);
+      const current = await env.DB.prepare('SELECT access_token_enc,webhook_secret_enc,notification_url,pix_enabled,card_enabled FROM mercadopago_config WHERE id=1').first<{ access_token_enc: string | null; webhook_secret_enc: string | null; notification_url: string | null; pix_enabled: number; card_enabled: number }>().catch(() => null);
+      const accessToken = String(input.accessToken || '').trim(); const webhookSecret = String(input.webhookSecret || '').trim(); const notificationUrl = String(input.notificationUrl || '').trim();
+      if (notificationUrl) { try { if (new URL(notificationUrl).protocol !== 'https:') return json({ error: 'A URL de notificações deve usar HTTPS.' }, 400); } catch { return json({ error: 'URL de notificações inválida.' }, 400); } }
+      const now = new Date().toISOString(); const accessEnc = accessToken ? await encryptConfig(env, accessToken) : current?.access_token_enc || null; const webhookEnc = webhookSecret ? await encryptConfig(env, webhookSecret) : current?.webhook_secret_enc || null;
+      await env.DB.batch([env.DB.prepare('INSERT INTO mercadopago_config (id,access_token_enc,webhook_secret_enc,notification_url,pix_enabled,card_enabled,updated_at) VALUES (1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET access_token_enc=excluded.access_token_enc,webhook_secret_enc=excluded.webhook_secret_enc,notification_url=excluded.notification_url,pix_enabled=excluded.pix_enabled,card_enabled=excluded.card_enabled,updated_at=excluded.updated_at').bind(accessEnc, webhookEnc, notificationUrl || current?.notification_url || null, input.pixEnabled === false ? 0 : 1, input.cardEnabled === false ? 0 : 1, now), env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(), context.tenantId, context.userId, 'admin.mercadopago.updated', JSON.stringify({ accessTokenChanged: Boolean(accessToken), webhookSecretChanged: Boolean(webhookSecret), pixEnabled: input.pixEnabled !== false, cardEnabled: input.cardEnabled !== false }), now)]);
+      return json({ ok: true, updatedAt: now });
     }
     if (url.pathname === '/api/v1/admin/plans' && request.method === 'GET') {
       await requireAdmin(request, env); const result = await env.DB.prepare('SELECT code,name,amount_cents AS amountCents,duration_days AS durationDays,perpetual,active,permissions_json AS permissionsJson,limits_json AS limitsJson,created_at AS createdAt,updated_at AS updatedAt FROM plan_catalog ORDER BY code').all();
