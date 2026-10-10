@@ -10,6 +10,7 @@ const tokenHash = async (value: string) => { const digest = await crypto.subtle.
 const bearer = (request: Request) => request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
 const id = () => crypto.randomUUID();
 const normalizeEmail = (value: unknown) => String(value || '').trim().toLowerCase();
+const validEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value) && value.length <= 254;
 const passwordHash = async (password: string, salt = crypto.randomUUID().replaceAll('-', '')) => {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, key, 256);
@@ -129,7 +130,7 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     }
     if (url.pathname === '/api/v1/auth/register' && request.method === 'POST') {
       const input = await body(request); const name = String(input.name || '').trim(); const email = normalizeEmail(input.email); const password = String(input.password || '');
-      if (name.length < 2 || !email.includes('@') || password.length < 8) return json({ error: 'Nome, e-mail e senha de pelo menos 8 caracteres são obrigatórios.' }, 400);
+      if (name.length < 2 || !validEmail(email) || password.length < 8) return json({ error: 'Informe um nome, um e-mail válido e uma senha de pelo menos 8 caracteres.' }, 400);
       const existing = await env.DB.prepare('SELECT id FROM users WHERE lower(email)=lower(?)').bind(email).first<{ id: string }>(); if (existing) return json({ error: 'Este e-mail já está cadastrado.' }, 409);
       const now = new Date().toISOString(); const tenantId = id(); const userId = id(); const sessionId = id(); const token = `${id()}${id()}`; const hash = await passwordHash(password);
       await env.DB.batch([
@@ -211,8 +212,7 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
       await requireTenant(request, env);
       const safeLink = (value?: string) => { try { const link = new URL(value || ''); return link.protocol === 'https:' ? link.href : null; } catch { return null; } };
       const terms = safeLink(env.TERMS_URL), privacy = safeLink(env.PRIVACY_URL);
-      if (!terms && !privacy) return json({ error: 'Os links de termos e privacidade ainda não foram configurados.' }, 503);
-      return json({ terms, privacy });
+      return json({ terms: terms || `${url.origin}/legal/terms.html`, privacy: privacy || `${url.origin}/legal/privacy.html` });
     }
     if (url.pathname === '/api/v1/account/profile' && request.method === 'PUT') {
       const context = await requireTenant(request, env); const input = await body(request);

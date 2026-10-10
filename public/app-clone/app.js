@@ -31,8 +31,8 @@
     { id: 'institutions', title: 'Instituições', subtitle: 'Bancos, cores, logotipos e identificação automática', icon: '🏛️' },
     { id: 'reports', title: 'Relatórios', subtitle: 'PDFs completos por módulo e competência', icon: '📊' },
     { id: 'account', title: 'Minha conta', subtitle: 'Conta RB, licença e dispositivos', icon: '👤' },
-    { id: 'plans', title: 'Planos e assinaturas', subtitle: 'Catálogo, recursos e contratação', icon: '⭐' },
-    { id: 'billing', title: 'Faturamento', subtitle: 'Cobranças, pagamentos e comprovantes', icon: '💰' },
+    { id: 'plans', title: 'Planos e assinaturas', subtitle: 'Catálogo, recursos e contratação', icon: '⭐', hiddenFromNav: true },
+    { id: 'billing', title: 'Faturamento', subtitle: 'Cobranças, pagamentos e comprovantes', icon: '💰', hiddenFromNav: true },
     { id: 'settings', title: 'Configurações', subtitle: 'Preferências, aparência e backups', icon: '⚙️' },
     { id: 'help', title: 'Help', subtitle: 'Tutorial completo para utilizar o sistema', icon: '❓' }
   ];
@@ -1244,7 +1244,7 @@
   }
   function renderNav() {
     var query = normalizeText(navSearchText);
-    var visibleScreens = screens.filter(function(screen){ return hasModulePermission(screen.id, 'view') && (!query || normalizeText(screen.title + ' ' + screen.subtitle).indexOf(query) >= 0); });
+    var visibleScreens = screens.filter(function(screen){ return !screen.hiddenFromNav && hasModulePermission(screen.id, 'view') && (!query || normalizeText(screen.title + ' ' + screen.subtitle).indexOf(query) >= 0); });
     $('nav').innerHTML = visibleScreens.map(function(s){
       return '<button class="nav-btn ' + (activeScreen === s.id ? 'active' : '') + '" data-screen="' + s.id + '" title="' + escapeHtml(s.title) + '" aria-label="' + escapeHtml(s.title) + '"><span class="nav-icon">' + s.icon + '</span><span class="nav-label">' + s.title + '</span></button>';
     }).join('') || '<div class="nav-empty">Nenhum módulo encontrado.</div>';
