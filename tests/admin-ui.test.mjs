@@ -22,6 +22,15 @@ test('site financeiro mantém a área de backup visível', () => {
   assert.match(readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8'), /data-action="save-local-backup"/);
 });
 
+test('DDA fica somente dentro de Configurações e oferece configuração do usuário final', () => {
+  const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(app, /\{ id: 'dda', title: 'DDA — Boletos Bancários'/);
+  assert.match(app, /dda:'DDA — Boletos'/);
+  assert.match(app, /data-action="save-dda-settings"/);
+  assert.match(app, /data-action="dda-check"/);
+  assert.match(app, /data-action="dda-disconnect"/);
+});
+
 test('erros de cadastro são exibidos dentro do modal', () => {
   assert.match(script, /data-modal-error/);
   assert.match(script, /error\.textContent = failure\.message/);

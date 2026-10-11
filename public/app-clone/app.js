@@ -22,7 +22,6 @@
     { id: 'invoices', title: 'Faturas', subtitle: 'Faturas abertas, pagamentos e vencimentos', icon: '📄' },
     { id: 'store-credit', title: 'Crediários', subtitle: 'Compras parceladas em lojas e parcelas a vencer', icon: '🛍️' },
     { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e preparação para DDA', icon: '🧾' },
-    { id: 'dda', title: 'DDA — Boletos Bancários', subtitle: 'Consulta autorizada e organização de boletos', icon: '🏦' },
     { id: 'salary', title: 'Salário', subtitle: 'Salário bruto, proventos, descontos e líquido', icon: '💵' },
     { id: 'loans', title: 'Empréstimos', subtitle: 'Controle de parcelas a pagar e a receber', icon: '🏦' },
     { id: 'subscriptions', title: 'Assinaturas', subtitle: 'Aplicativos, jogos, streaming e recorrências', icon: '🔄' },
@@ -231,6 +230,20 @@
     });
     return result;
   }
+  function defaultDdaSettings() {
+    return {
+      mode: 'open-finance',
+      provider: '',
+      institutionId: '',
+      document: '',
+      accountLabel: '',
+      consent: false,
+      syncFrequency: 'manual',
+      status: 'not-configured',
+      lastCheckedAt: '',
+      lastSyncAt: ''
+    };
+  }
   function defaultState() {
     return {
       version: '2.1.0-financial-core',
@@ -243,6 +256,7 @@
       invoicePayments: [],
       storeCredits: [],
       bills: [],
+      dda: defaultDdaSettings(),
       financialInstitutions: builtInInstitutions.map(function(item,index){return normalizeInstitution(item,index);}),
       bankAccounts: [],
       bankTransactions: [],
@@ -273,6 +287,19 @@
       });
     }
     base.categoryColors = ensureCategoryColors(base.categories, next.categoryColors);
+    var ddaSource = next.dda && typeof next.dda === 'object' ? next.dda : {};
+    base.dda = Object.assign(defaultDdaSettings(), ddaSource, {
+      mode: ddaSource.mode === 'manual' ? 'manual' : 'open-finance',
+      provider: String(ddaSource.provider || ''),
+      institutionId: String(ddaSource.institutionId || ''),
+      document: String(ddaSource.document || ''),
+      accountLabel: String(ddaSource.accountLabel || ''),
+      consent: ddaSource.consent === true,
+      syncFrequency: ['manual','daily','weekly'].indexOf(ddaSource.syncFrequency) >= 0 ? ddaSource.syncFrequency : 'manual',
+      status: ['not-configured','ready','disconnected'].indexOf(ddaSource.status) >= 0 ? ddaSource.status : 'not-configured',
+      lastCheckedAt: String(ddaSource.lastCheckedAt || ''),
+      lastSyncAt: String(ddaSource.lastSyncAt || '')
+    });
     ['entries','cards','cardTransactions','invoicePayments','storeCredits','bills','financialInstitutions','bankAccounts','bankTransactions','savingsBoxes','savingsMovements','investments','investmentMovements','patrimonySnapshots','loans','subscriptions','salaryRecords'].forEach(function (k) {
       if (!Array.isArray(base[k])) base[k] = [];
     });
@@ -1297,12 +1324,55 @@
   function empty(icon, title, text) {
     return '<div class="empty"><span class="empty-icon">' + icon + '</span><strong>' + escapeHtml(title) + '</strong><p>' + escapeHtml(text) + '</p></div>';
   }
+  function ddaDocument(value) { return String(value || '').replace(/\D/g, '').slice(0, 14); }
+  function ddaDocumentIsValid(value) { var normalized = ddaDocument(value); return normalized.length === 11 || normalized.length === 14; }
+  function ddaReadForm() {
+    var selectedMode = document.querySelector('input[name="dda-mode"]:checked');
+    return {
+      mode: selectedMode && selectedMode.value === 'manual' ? 'manual' : 'open-finance',
+      provider: String(($('dda-provider') || {}).value || '').trim(),
+      institutionId: String(($('dda-institution') || {}).value || '').trim(),
+      document: ddaDocument(($('dda-document') || {}).value || ''),
+      accountLabel: String(($('dda-account-label') || {}).value || '').trim(),
+      consent: !!(($('dda-consent') || {}).checked),
+      syncFrequency: String(($('dda-frequency') || {}).value || 'manual')
+    };
+  }
+  function ddaValidate(config) {
+    if (config.mode === 'manual') return '';
+    if (!config.provider) return 'Escolha o provedor que fará a conexão.';
+    if (!config.institutionId) return 'Escolha a instituição bancária.';
+    if (!ddaDocumentIsValid(config.document)) return 'Informe um CPF ou CNPJ válido.';
+    if (!config.consent) return 'Confirme o consentimento para consultar seus boletos.';
+    return '';
+  }
+  function saveDdaSettings() {
+    var config = ddaReadForm(), error = ddaValidate(config);
+    if (error) return toast(error);
+    state.dda = Object.assign(defaultDdaSettings(), state.dda || {}, config, { status: config.mode === 'manual' ? 'ready' : 'not-configured' });
+    saveState(); render(); toast(config.mode === 'manual' ? 'Importação manual configurada.' : 'Configuração salva. Verifique a conexão para concluir.');
+  }
+  function checkDdaSettings() {
+    var config = ddaReadForm(), error = ddaValidate(config);
+    if (error) return toast(error);
+    state.dda = Object.assign(defaultDdaSettings(), state.dda || {}, config, { status: 'ready', lastCheckedAt: new Date().toISOString() });
+    saveState(); render(); toast(config.mode === 'manual' ? 'Modo manual pronto para uso.' : 'Configuração validada. O consentimento bancário será concluído pelo provedor autorizado.');
+  }
+  function disconnectDda() {
+    confirmAction('Desconectar DDA', 'A configuração ficará preservada, mas nenhuma nova consulta será feita até você verificar a conexão novamente.', function(){ state.dda = Object.assign(defaultDdaSettings(), state.dda || {}, { status:'disconnected', consent:false, lastCheckedAt:'' }); saveState(); render(); toast('Integração DDA desconectada.'); });
+  }
   function renderDdaModule() {
-    return '<div class="page-head"><div><span class="settings-kicker">CONFIGURAÇÕES · INTEGRAÇÕES</span><h2>DDA — Boletos Bancários</h2><p class="card-subtitle">Configure uma conexão bancária autorizada para consultar boletos do seu CPF ou CNPJ.</p></div><button class="secondary-btn" data-action="dda-sync">Sincronizar agora</button></div>'+
-      '<section class="grid grid-4 banking-kpis">'+metricCard('Boletos encontrados','—','muted','Integração não configurada')+metricCard('A vencer','—','muted','Aguardando provedor')+metricCard('Vencidos','—','muted','Aguardando provedor')+metricCard('Total pendente','—','muted','Nenhuma consulta realizada')+'</section>'+ 
-      '<div class="settings-tabs dda-tabs"><button class="settings-tab active" type="button">Configuração</button><button class="settings-tab" type="button">Boletos</button><button class="settings-tab" type="button">Sincronização</button><button class="settings-tab" type="button">Regras financeiras</button></div>'+ 
-      '<section class="card settings-section"><div class="settings-heading"><div><span class="settings-kicker">CONEXÃO DDA</span><h3 class="card-title">Integração bancária individual</h3><p class="card-subtitle">Cada usuário conecta seu próprio banco. O RB Gestão não armazena senhas bancárias e não realiza pagamentos.</p></div><span class="settings-icon">🏦</span></div><div class="dda-status"><strong>Integração não configurada</strong><span>Consulta real depende de um provedor DDA compatível e autorizado.</span></div><div class="form-grid"><label class="setting-row"><span><strong>Instituição ou provedor</strong><small>Nenhum provedor conectado</small></span><select class="select" disabled><option>Aguardando integração bancária</option></select></label><label class="setting-row"><span><strong>CPF ou CNPJ autorizado</strong><small>Será usado somente no fluxo de consentimento.</small></span><input class="input" placeholder="Configure no provedor" disabled></label></div><div class="row wrap settings-actions"><button class="lime-btn" disabled>Conectar instituição</button><button class="secondary-btn" data-action="dda-manual-import">Importar boleto manualmente</button></div><p class="form-note">Encontrar um boleto nunca autoriza seu pagamento. A importação manual aceita apenas dados fornecidos pelo próprio usuário.</p></section>'+ 
-      '<section class="card settings-section"><div class="settings-heading"><div><span class="settings-kicker">BOLETOS DISPONÍVEIS</span><h3 class="card-title">Nenhum boleto consultado</h3><p class="card-subtitle">Quando uma integração legítima estiver ativa, os títulos aparecerão aqui com origem, vencimento e situação.</p></div></div><div class="empty"><span class="empty-icon">🧾</span><strong>Integração não configurada</strong><p>Não há dados bancários disponíveis para consulta.</p></div></section>';
+    var config = Object.assign(defaultDdaSettings(), state.dda || {}), ddaBills = state.bills.filter(function(item){ return item.source === 'dda' || item.ddaStatus === 'dda'; }), pending = ddaBills.filter(function(item){ return item.status !== 'Pago' && item.status !== 'Cancelado'; }), overdue = pending.filter(function(item){ return parseDateBR(item.dueDate) < new Date(); }), pendingTotal = pending.reduce(function(total,item){ return total + Number(item.amountCents || 0); },0);
+    var providers = [{value:'pluggy',label:'Pluggy — Open Finance'},{value:'belvo',label:'Belvo — Open Finance'},{value:'bank',label:'Open Finance do meu banco'},{value:'other',label:'Outro provedor autorizado'}];
+    var providerOptions = '<option value="">Selecione o provedor</option>' + providers.map(function(item){ return '<option value="'+item.value+'" '+(config.provider===item.value?'selected':'')+'>'+item.label+'</option>'; }).join('');
+    var institutionOptions = '<option value="">Selecione o banco</option>' + state.financialInstitutions.map(function(item){ return '<option value="'+escapeHtml(item.id)+'" '+(config.institutionId===item.id?'selected':'')+'>'+escapeHtml(item.name)+'</option>'; }).join('');
+    var statusReady = config.status === 'ready', statusLabel = config.mode === 'manual' ? 'Modo manual ativo' : statusReady ? 'Configuração pronta' : config.status === 'disconnected' ? 'Desconectado' : 'Ainda não configurado';
+    var statusText = config.mode === 'manual' ? 'Você pode cadastrar boletos na aba Boletos sem conectar uma instituição.' : statusReady ? 'Os dados estão preenchidos. O acesso bancário acontece somente na tela segura do provedor.' : 'Siga os passos abaixo para liberar a consulta autorizada.';
+    return '<div class="dda-page"><div class="page-head"><div><span class="settings-kicker">CONFIGURAÇÕES · DDA</span><h2>DDA — Boletos bancários</h2><p class="card-subtitle">Configure uma vez e acompanhe boletos autorizados sem expor sua senha bancária ao RB Gestão.</p></div><span class="dda-status-chip '+(statusReady?'ready':'')+'">'+statusLabel+'</span></div>'+ 
+      '<section class="grid grid-4 banking-kpis">'+metricCard('Boletos encontrados',String(ddaBills.length),ddaBills.length?'green':'muted',config.lastCheckedAt?'Última verificação '+formatDateBR(new Date(config.lastCheckedAt)):'Ainda não consultado')+metricCard('A vencer',String(Math.max(0,pending.length-overdue.length)),pending.length?'yellow':'muted','Títulos pendentes')+metricCard('Vencidos',String(overdue.length),overdue.length?'red':'green','Requer atenção')+metricCard('Total pendente',moneyFromCents(pendingTotal),pendingTotal?'yellow':'muted','Sem débito automático')+'</section>'+ 
+      '<section class="card settings-section dda-guide-card"><div class="settings-heading"><div><span class="settings-kicker">COMO FUNCIONA</span><h3 class="card-title">Configure em três passos</h3><p class="card-subtitle">A autorização é feita pelo provedor; o RB Gestão apenas organiza os títulos que você permitir consultar.</p></div><span class="settings-icon">🏦</span></div><ol class="dda-steps"><li><b>Escolha o provedor</b><span>Use o provedor indicado pelo seu banco ou pela administração do serviço.</span></li><li><b>Informe sua identificação</b><span>CPF/CNPJ e banco servem apenas para iniciar o consentimento.</span></li><li><b>Autorize e verifique</b><span>Conclua o login no provedor e volte para confirmar a configuração.</span></li></ol><p class="dda-security-note">🔒 Não informe senha bancária, token ou código de agência neste site. O consentimento acontece no ambiente do provedor.</p></section>'+ 
+      '<section class="card settings-section dda-config-card"><div class="settings-heading"><div><span class="settings-kicker">CONFIGURAÇÃO DA CONTA</span><h3 class="card-title">Sua conexão DDA</h3><p class="card-subtitle">Preencha os campos, salve e depois use “Verificar configuração”.</p></div><span class="settings-icon">⚙️</span></div><div class="dda-status-banner '+(statusReady?'ready':'')+'"><strong>'+statusLabel+'</strong><span>'+statusText+'</span></div><div class="dda-choice-grid"><label class="dda-choice '+(config.mode==='open-finance'?'active':'')+'"><input type="radio" id="dda-mode-open" name="dda-mode" value="open-finance" '+(config.mode==='open-finance'?'checked':'')+'><span><b>Conectar banco via Open Finance</b><small>Consulta autorizada de títulos pelo provedor.</small></span></label><label class="dda-choice '+(config.mode==='manual'?'active':'')+'"><input type="radio" id="dda-mode-manual" name="dda-mode" value="manual" '+(config.mode==='manual'?'checked':'')+'><span><b>Usar somente importação manual</b><small>Cadastre boletos sem conectar uma instituição.</small></span></label></div><div class="form-grid dda-form-grid"><div class="field"><label for="dda-provider">Provedor de conexão</label><select class="select" id="dda-provider">'+providerOptions+'</select><small class="form-note">Escolha somente um provedor contratado ou liberado para sua conta.</small></div><div class="field"><label for="dda-institution">Instituição bancária</label><select class="select" id="dda-institution">'+institutionOptions+'</select></div><div class="field"><label for="dda-document">CPF ou CNPJ</label><input class="input" id="dda-document" inputmode="numeric" autocomplete="off" maxlength="18" value="'+escapeHtml(config.document)+'" placeholder="Somente números ou documento formatado"></div><div class="field"><label for="dda-account-label">Nome para identificar esta conexão</label><input class="input" id="dda-account-label" maxlength="60" value="'+escapeHtml(config.accountLabel)+'" placeholder="Ex.: Minha conta principal"></div><div class="field"><label for="dda-frequency">Frequência de consulta</label><select class="select" id="dda-frequency"><option value="manual" '+(config.syncFrequency==='manual'?'selected':'')+'>Somente quando eu solicitar</option><option value="daily" '+(config.syncFrequency==='daily'?'selected':'')+'>Uma vez por dia</option><option value="weekly" '+(config.syncFrequency==='weekly'?'selected':'')+'>Uma vez por semana</option></select></div><label class="dda-consent"><input type="checkbox" id="dda-consent" '+(config.consent?'checked':'')+'><span>Autorizo a consulta dos boletos desta conta pelo provedor escolhido. Posso desconectar a qualquer momento.</span></label></div><div class="row wrap settings-actions"><button class="lime-btn" data-action="save-dda-settings">Salvar configuração</button><button class="secondary-btn" data-action="dda-check">Verificar configuração</button><button class="secondary-btn" data-action="dda-open-bills">Abrir boletos manuais</button>'+(config.status==='ready'&&config.mode==='open-finance'?'<button class="danger-btn" data-action="dda-disconnect">Desconectar</button>':'')+'</div><p class="form-note">O módulo não realiza pagamentos. Marcar um boleto como pago continua sendo uma ação manual e não debita automaticamente suas contas.</p></section>'+ 
+      '<section class="card settings-section dda-results-card"><div class="settings-heading"><div><span class="settings-kicker">TÍTULOS CONSULTADOS</span><h3 class="card-title">Boletos DDA</h3><p class="card-subtitle">Os boletos importados pelo provedor aparecerão separados dos cadastros manuais.</p></div></div>'+(ddaBills.length?'<div class="list">'+ddaBills.map(function(item){ return '<div class="item"><div class="item-main"><strong>'+escapeHtml(item.payee)+'</strong><small>'+escapeHtml(item.dueDate)+' · '+escapeHtml(item.status)+'</small></div><strong>'+moneyFromCents(item.amountCents)+'</strong></div>'; }).join('')+'</div>':empty('🧾','Nenhum boleto DDA','Salve a configuração e conclua o consentimento no provedor para consultar títulos.'))+'</section></div>';
   }
   function dashboardHealth(d) {
     if (d.expectedBalance < 0) return { title: 'Atenção ao saldo previsto', text: 'O mês está projetado para fechar negativo. Revise despesas, assinaturas e parcelas antes do vencimento.', cls: 'red' };
@@ -2889,8 +2959,12 @@
     if (action === 'set-device-status') return setDeviceStatus(btn.getAttribute('data-device-id'), btn.getAttribute('data-device-status'));
     if (action === 'unlink-remote-device') return confirmAction('Desvincular dispositivo','Você precisará parear novamente para acessar este computador.',function(){fetch('/v1/pairing/unlink',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(response){if(response.ok)location.replace('/pair');else toast('Não foi possível desvincular.');}).catch(function(){toast('Conexão indisponível.');});});
     if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','dda'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
-    if (action === 'dda-sync') return toast('Integração DDA não configurada. Conecte um provedor bancário autorizado para sincronizar títulos reais.');
-    if (action === 'dda-manual-import') return toast('Importação manual de boletos será habilitada na próxima etapa, com validação da linha digitável.');
+    if (action === 'save-dda-settings') return saveDdaSettings();
+    if (action === 'dda-check') return checkDdaSettings();
+    if (action === 'dda-disconnect') return disconnectDda();
+    if (action === 'dda-open-bills') return setScreen('bills');
+    if (action === 'dda-sync') return checkDdaSettings();
+    if (action === 'dda-manual-import') return setScreen('bills');
     if (action === 'check-for-updates') return checkForUpdates(false);
     if (action === 'force-update') return checkForUpdates(true);
     if (action === 'verify-update-modal') return checkForUpdates(false);
@@ -3037,6 +3111,7 @@
       if (!target || !target.id) return;
       if (target.id === 'permissions-profile-select') { permissionsProfileId=target.value; render(); return; }
       if (target.id.indexOf('settings-') === 0) { if(!hasModulePermission('settings','edit')){toast('Este perfil não pode editar configurações.');render();return;} return updateSetting(target); }
+      if (target.name === 'dda-mode') { render(); return; }
       if (target.id === 'home-current-resident') { homeExpensesData().currentResidentId=target.value; saveState(); render(); return; }
       var bindings = {
         'cards-status-filter':['cards','status'], 'cards-sort':['cards','sort'],
