@@ -29,6 +29,11 @@ test('DDA fica somente dentro de Configurações e oferece configuração do usu
   assert.match(app, /data-action="save-dda-settings"/);
   assert.match(app, /data-action="dda-check"/);
   assert.match(app, /data-action="dda-disconnect"/);
+  assert.match(app, /data-action="dda-manual-import"/);
+  assert.match(app, /data-action="dda-open-settings"/);
+  assert.doesNotMatch(app, /data-action="dda-placeholder"/);
+  assert.match(app, /source:isDdaImport\?'dda'/);
+  assert.match(app, /item\.ddaStatus === 'imported'/);
 });
 
 test('erros de cadastro são exibidos dentro do modal', () => {
