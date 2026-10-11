@@ -4,7 +4,7 @@
  function StorageService(storage,bridge){var tenant=(typeof location!=='undefined'&&location.search)?(new URLSearchParams(location.search).get('tenant')||'local'):'local';tenant=tenant.replace(/[^a-zA-Z0-9_-]/g,'');this.tenant=tenant;this.key='rb_gestao_financeira_profiles_v1_'+tenant;this.legacy='rb_gestao_financeira_windows_v120_'+tenant;this.storage=storage;this.bridge=bridge;this.failed=false;this.recovered=false;this.recoveredFrom='';}
  function parse(raw){if(typeof raw!=='string'||!raw.trim())return null;try{return JSON.parse(raw);}catch(_){return null;}}
  function extract(value){if(value&&typeof value==='object'&&value.profileStore&&typeof value.profileStore==='object')return value.profileStore;return value;}
- function usable(value){return !!(value&&typeof value==='object'&&!Array.isArray(value)&&(Array.isArray(value.profiles)||value.sharedData||Array.isArray(value.entries)||Array.isArray(value.bankAccounts)||Array.isArray(value.cards)||value.homeExpenses));}
+ function usable(value){return !!(value&&typeof value==='object'&&!Array.isArray(value)&&((Array.isArray(value.profiles)&&value.profiles.length>0)||value.sharedData||Array.isArray(value.entries)||Array.isArray(value.bankAccounts)||Array.isArray(value.cards)||value.homeExpenses));}
  function suffixTime(key){var match=String(key||'').match(/_(\d{10,})$/);return match?Number(match[1]):0;}
  StorageService.prototype.archive=function(label,raw){if(!raw)return;try{this.storage.setItem(this.key+'_'+label+'_'+Date.now(),raw);}catch(_){/* Never make a recovery fail because the browser is out of space. */}};
  StorageService.prototype.backupKeys=function(){
