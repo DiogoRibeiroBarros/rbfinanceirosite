@@ -2236,7 +2236,7 @@
 
   // Each tab owns its DOM. No positional CSS selectors or hidden sibling panels.
   function renderSettings() {
-    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros', dda:'DDA — Boletos' };
+    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros', banking:'Integrações bancárias', dda:'DDA — Boletos' };
     if (!Object.prototype.hasOwnProperty.call(tabs, settingsTab)) settingsTab = 'system';
     var panel = '';
     switch (settingsTab) {
@@ -2244,6 +2244,7 @@
       case 'appearance': panel = renderAppearanceSettings(); break;
       case 'backup': panel = renderBackupSettings(); break;
       case 'registrations': panel = renderProfilePermissionsSettings() || '<section class="card settings-section permissions-settings-card"><h2>Perfis e permissões</h2><p>Somente o administrador pode gerenciar os perfis e as permissões.</p></section>'; break;
+      case 'banking': panel = root.RBBanking ? root.RBBanking.renderSettings() : '<section class="card settings-section"><h2>Integrações bancárias</h2><p>Carregando as configurações bancárias.</p></section>'; break;
       case 'dda': panel = renderDdaModule(); break;
     }
     var tabsHtml = Object.keys(tabs).map(function(id) {
@@ -2966,7 +2967,7 @@
     if (action === 'approve-pairing' || action === 'deny-pairing') return decidePairing(btn.getAttribute('data-request-id'), action === 'approve-pairing');
     if (action === 'set-device-status') return setDeviceStatus(btn.getAttribute('data-device-id'), btn.getAttribute('data-device-status'));
     if (action === 'unlink-remote-device') return confirmAction('Desvincular dispositivo','Você precisará parear novamente para acessar este computador.',function(){fetch('/v1/pairing/unlink',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(response){if(response.ok)location.replace('/pair');else toast('Não foi possível desvincular.');}).catch(function(){toast('Conexão indisponível.');});});
-    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','dda'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
+    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','banking','dda'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
     if (action === 'save-dda-settings') return saveDdaSettings();
     if (action === 'dda-check') return checkDdaSettings();
     if (action === 'dda-disconnect') return disconnectDda();
@@ -3178,7 +3179,7 @@
       if (imported) { saveState(); render(); toast(imported + ' lançamento(s) recebido(s) do aplicativo mobile.'); }
     });
     root.addEventListener('rb-commercial-changed',function(){var c=root.RBCommercial&&root.RBCommercial.status();if(c&&!c.onboarded&&!profileUnlockRequired&&!profileSelectionRequired)activeScreen='account';if(activeScreen==='account')render();});
-    root.addEventListener('rb-banking-render',function(){if(activeScreen==='banking')render();});
+    root.addEventListener('rb-banking-render',function(){if(activeScreen==='banking'||(activeScreen==='settings'&&settingsTab==='banking'))render();});
     render();
     lockActiveProfileOnStart();
   }
@@ -3241,7 +3242,7 @@
   };
 
   root.RBFinanceCore = Core;
-  root.RBFinanceApp = { openDdaBillImport: function(values){ openBillForm(Object.assign({__ddaImport:true}, values||{})); }, setScreen: setScreen };
+  root.RBFinanceApp = { openDdaBillImport: function(values){ openBillForm(Object.assign({__ddaImport:true}, values||{})); }, setScreen: setScreen, setSettingsTab: function(tab){ settingsTab=tab; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (root.document) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
 })(typeof window !== 'undefined' ? window : globalThis);

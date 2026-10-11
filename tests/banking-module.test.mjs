@@ -29,7 +29,10 @@ test('rotas bancárias exigem tenant e não executam pagamentos sem provedor hom
 test('interface do módulo fica integrada ao app e oferece conexões, DDA, consentimentos e histórico', () => {
   assert.match(app, /id: 'banking'/);
   assert.match(app, /root\.RBBanking\.render/);
+  assert.match(app, /banking:'Integrações bancárias'/);
   assert.match(app, /rb-banking-render/);
   assert.match(page, /<script src="banking\.js"><\/script>/);
+  assert.match(ui, /renderSettings/);
+  assert.doesNotMatch(ui, /\['settings','Configurações'\]/);
   for (const action of ['banking-connect', 'banking-sync-dda', 'banking-revoke-consent', 'banking-import-bill']) assert.match(ui, new RegExp(action));
 });
