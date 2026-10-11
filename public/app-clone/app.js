@@ -21,8 +21,8 @@
     { id: 'cards', title: 'Cartões', subtitle: 'Cartões, compras e faturas sem impacto no saldo financeiro', icon: '💳' },
     { id: 'invoices', title: 'Faturas', subtitle: 'Faturas abertas, pagamentos e vencimentos', icon: '📄' },
     { id: 'store-credit', title: 'Crediários', subtitle: 'Compras parceladas em lojas e parcelas a vencer', icon: '🛍️' },
-    { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e preparação para DDA', icon: '🧾' },
-    { id: 'banking', title: 'Integrações bancárias', subtitle: 'Open Finance, DDA e conciliação', icon: '🏦' },
+    { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e pagamentos manuais', icon: '🧾' },
+    { id: 'banking', title: 'Integrações bancárias', subtitle: 'Open Finance e conciliação', icon: '🏦' },
     { id: 'salary', title: 'Salário', subtitle: 'Salário bruto, proventos, descontos e líquido', icon: '💵' },
     { id: 'loans', title: 'Empréstimos', subtitle: 'Controle de parcelas a pagar e a receber', icon: '🏦' },
     { id: 'subscriptions', title: 'Assinaturas', subtitle: 'Aplicativos, jogos, streaming e recorrências', icon: '🔄' },
@@ -1279,13 +1279,14 @@
   }
   function render() {
     if (!state) loadState();
+    if (activeScreen === 'dda') { activeScreen = 'settings'; settingsTab = 'banking'; }
     if (root.innerWidth <= 760 && $('app-shell')) { $('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important'); $('app-shell').querySelector('.main').style.setProperty('grid-column','2','important'); }
     renderProfileArea();
     renderNav();
     var screen = screens.find(function(s){ return s.id === activeScreen; }) || screens[0];
     $('screen-title').textContent = screen.pageTitle || screen.title;
     $('screen-subtitle').textContent = screen.subtitle;
-    var monthHidden = ['account','plans','billing','dda','settings','help','institutions','categories','subscriptions','store-credit','bills','banking'].indexOf(activeScreen) >= 0;
+    var monthHidden = ['account','plans','billing','settings','help','institutions','categories','subscriptions','store-credit','bills','banking'].indexOf(activeScreen) >= 0;
     ['prev-month','month-label','next-month'].forEach(function(id){ var control=$(id); if(control) control.hidden=monthHidden; });
     $('month-label').textContent = monthTitle(selectedMonth);
     var html = renderActiveScreenHtml();
@@ -1305,7 +1306,6 @@
     if (activeScreen === 'store-credit') html = renderStoreCredits();
     if (activeScreen === 'bills') html = renderBills();
     if (activeScreen === 'banking') html = root.RBBanking ? root.RBBanking.render() : '';
-    if (activeScreen === 'dda') html = renderDdaModule();
     if (activeScreen === 'salary') html = renderSalary();
     if (activeScreen === 'loans') html = renderLoans();
     if (activeScreen === 'subscriptions') html = renderSubscriptions();
@@ -1532,7 +1532,7 @@
       var statusCls=status==='Pago'?'green':(status==='Atrasado'?'red':'yellow');
       return '<div class="item"><div class="item-main"><div class="item-title">'+escapeHtml(item.payee)+(item.description?' · '+escapeHtml(item.description):'')+'</div><div class="item-subtitle">Vencimento '+escapeHtml(item.dueDate)+' · '+escapeHtml(item.recurrence)+(item.digitableLine?' · linha digitável cadastrada':'')+' · <span class="'+statusCls+'">'+status+'</span></div></div><div><strong class="'+(status==='Pago'?'green':'red')+'">'+moneyFromCents(item.amountCents)+'</strong><div class="row wrap" style="margin-top:6px"><button class="secondary-btn" data-action="toggle-bill" data-id="'+item.id+'">'+(item.status==='Pago'?'Reabrir':'Marcar pago')+'</button><button class="secondary-btn" data-action="bill-history" data-id="'+item.id+'">Histórico ('+(item.payments||[]).length+')</button><button class="secondary-btn" data-action="edit-bill" data-id="'+item.id+'">Editar</button><button class="danger-btn" data-action="delete-bill" data-id="'+item.id+'">Excluir</button></div></div></div>';
     }).join('');
-    return '<div class="bills-page"><div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="bills">Relatório PDF</button><button class="secondary-btn" data-action="dda-manual-import">Importar boleto DDA</button><button class="secondary-btn" data-action="dda-open-settings">Configurar DDA</button></div><div class="toolbar-right"><button class="primary-btn" data-action="new-bill">+ Novo boleto</button></div></div><div class="grid grid-4">'+metricCard('Boletos pendentes',String(pending.length),pending.length?'yellow':'green')+metricCard('Em aberto',moneyFromCents(pendingTotal),pendingTotal?'red':'green')+metricCard('Atrasados',String(overdue.length),overdue.length?'red':'green')+metricCard('Pagos',String(items.filter(function(item){return item.status==='Pago';}).length),'green')+'</div><div class="card bills-list-panel"><div class="card-header"><div><div class="card-title">Boletos cadastrados</div><div class="card-subtitle">Importe um boleto DDA manualmente ou conecte um provedor autorizado em Configurações. Marcar como pago não debita automaticamente nenhuma conta bancária.</div></div></div><div class="list">'+(rows||empty('🧾','Nenhum boleto','Cadastre ou importe um boleto para acompanhar vencimentos.'))+'</div></div></div>';
+    return '<div class="bills-page"><div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="bills">Relatório PDF</button></div><div class="toolbar-right"><button class="primary-btn" data-action="new-bill">+ Novo boleto</button></div></div><div class="grid grid-4">'+metricCard('Boletos pendentes',String(pending.length),pending.length?'yellow':'green')+metricCard('Em aberto',moneyFromCents(pendingTotal),pendingTotal?'red':'green')+metricCard('Atrasados',String(overdue.length),overdue.length?'red':'green')+metricCard('Pagos',String(items.filter(function(item){return item.status==='Pago';}).length),'green')+'</div><div class="card bills-list-panel"><div class="card-header"><div><div class="card-title">Boletos cadastrados</div><div class="card-subtitle">Cadastre vencimentos e acompanhe pagamentos. Marcar como pago não debita automaticamente nenhuma conta bancária.</div></div></div><div class="list">'+(rows||empty('🧾','Nenhum boleto','Cadastre um boleto para acompanhar vencimentos.'))+'</div></div></div>';
   }
 
   function openSettlementHistory(type, parentId) {
@@ -1557,9 +1557,9 @@
   function openBillForm(existing) {
     existing=existing||{};
     var isDdaImport=existing.__ddaImport===true;
-    var lineHint=isDdaImport?'Informe a linha digitável ou o código de barras recebido do banco.':'Opcional para um cadastro manual.';
-    var body='<div class="form-grid">'+field('Beneficiário','billPayee','text',existing.payee||'','required maxlength="100"')+field('Valor','billAmount','text',existing.amountCents?(Number(existing.amountCents)/100).toFixed(2).replace('.',','):'','required inputmode="decimal"')+field('Vencimento','billDueDate','date',existing.dueDate?dateInputFromBR(existing.dueDate):dateInputFromBR(todayBR()),'required')+selectField('Recorrência','billRecurrence',['Avulso','Mensal','Anual'],existing.recurrence||'Avulso')+field('Código de barras (opcional)','billBarcode','text',existing.barcode||'','maxlength="60"')+field('Linha digitável (opcional)','billDigitableLine','text',existing.digitableLine||'','maxlength="60"')+field('Descrição (opcional)','billDescription','text',existing.description||'','maxlength="120"')+textareaField('Observações','billNotes',existing.notes||'')+'</div><p class="form-note">'+lineHint+' O registro ficará separado como boleto DDA e não debitará automaticamente nenhuma conta.</p>';
-    showModal(existing.id?'Editar boleto':(isDdaImport?'Importar boleto DDA':'Novo boleto'),'Cadastre o compromisso sem debitar automaticamente uma conta.',body,function(fd){var payee=String(fd.get('billPayee')||'').trim(),amount=toCents(fd.get('billAmount')),barcode=String(fd.get('billBarcode')||'').trim(),digitableLine=String(fd.get('billDigitableLine')||'').trim();if(!payee||amount<=0)return toast('Informe o beneficiário e um valor maior que zero.');if(isDdaImport&&!barcode&&!digitableLine)return toast('Informe a linha digitável ou o código de barras do boleto.');var item=existing.id?state.bills.find(function(x){return x.id===existing.id;}):{id:uid(),status:'Pendente',source:isDdaImport?'dda':'manual',ddaStatus:isDdaImport?'imported':'manual',createdAt:new Date().toISOString()};if(!item)return;Object.assign(item,{payee:payee,amountCents:amount,dueDate:dateBRFromInput(fd.get('billDueDate')),recurrence:String(fd.get('billRecurrence')||'Avulso'),barcode:barcode,digitableLine:digitableLine,description:String(fd.get('billDescription')||'').trim(),notes:String(fd.get('billNotes')||'').trim(),source:isDdaImport?'dda':String(item.source||'manual'),ddaStatus:isDdaImport?'imported':String(item.ddaStatus||'manual'),updatedAt:new Date().toISOString()});saveState();closeModal();render();toast(existing.id?'Boleto atualizado.':(isDdaImport?'Boleto DDA importado.':'Boleto cadastrado.'));},'small');
+    var lineHint='Opcional para um cadastro manual.';
+    var body='<div class="form-grid">'+field('Beneficiário','billPayee','text',existing.payee||'','required maxlength="100"')+field('Valor','billAmount','text',existing.amountCents?(Number(existing.amountCents)/100).toFixed(2).replace('.',','):'','required inputmode="decimal"')+field('Vencimento','billDueDate','date',existing.dueDate?dateInputFromBR(existing.dueDate):dateInputFromBR(todayBR()),'required')+selectField('Recorrência','billRecurrence',['Avulso','Mensal','Anual'],existing.recurrence||'Avulso')+field('Código de barras (opcional)','billBarcode','text',existing.barcode||'','maxlength="60"')+field('Linha digitável (opcional)','billDigitableLine','text',existing.digitableLine||'','maxlength="60"')+field('Descrição (opcional)','billDescription','text',existing.description||'','maxlength="120"')+textareaField('Observações','billNotes',existing.notes||'')+'</div><p class="form-note">'+lineHint+' O registro não debita automaticamente nenhuma conta.</p>';
+    showModal(existing.id?'Editar boleto':'Novo boleto','Cadastre o compromisso sem debitar automaticamente uma conta.',body,function(fd){var payee=String(fd.get('billPayee')||'').trim(),amount=toCents(fd.get('billAmount')),barcode=String(fd.get('billBarcode')||'').trim(),digitableLine=String(fd.get('billDigitableLine')||'').trim();if(!payee||amount<=0)return toast('Informe o beneficiário e um valor maior que zero.');var item=existing.id?state.bills.find(function(x){return x.id===existing.id;}):{id:uid(),status:'Pendente',source:'manual',ddaStatus:'manual',createdAt:new Date().toISOString()};if(!item)return;Object.assign(item,{payee:payee,amountCents:amount,dueDate:dateBRFromInput(fd.get('billDueDate')),recurrence:String(fd.get('billRecurrence')||'Avulso'),barcode:barcode,digitableLine:digitableLine,description:String(fd.get('billDescription')||'').trim(),notes:String(fd.get('billNotes')||'').trim(),source:existing.id?String(item.source||'manual'):'manual',updatedAt:new Date().toISOString()});saveState();closeModal();render();toast(existing.id?'Boleto atualizado.':'Boleto cadastrado.');},'small');
   }
 
   function renderReports() {
@@ -2236,7 +2236,7 @@
 
   // Each tab owns its DOM. No positional CSS selectors or hidden sibling panels.
   function renderSettings() {
-    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros', banking:'Integrações bancárias', dda:'DDA — Boletos' };
+    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros', banking:'Integrações bancárias' };
     if (!Object.prototype.hasOwnProperty.call(tabs, settingsTab)) settingsTab = 'system';
     var panel = '';
     switch (settingsTab) {
@@ -2245,7 +2245,6 @@
       case 'backup': panel = renderBackupSettings(); break;
       case 'registrations': panel = renderProfilePermissionsSettings() || '<section class="card settings-section permissions-settings-card"><h2>Perfis e permissões</h2><p>Somente o administrador pode gerenciar os perfis e as permissões.</p></section>'; break;
       case 'banking': panel = root.RBBanking ? root.RBBanking.renderSettings() : '<section class="card settings-section"><h2>Integrações bancárias</h2><p>Carregando as configurações bancárias.</p></section>'; break;
-      case 'dda': panel = renderDdaModule(); break;
     }
     var tabsHtml = Object.keys(tabs).map(function(id) {
       return '<button type="button" role="tab" id="settings-tab-'+id+'" aria-controls="settings-panel" aria-selected="'+(settingsTab===id)+'" class="settings-tab '+(settingsTab===id?'active':'')+'" data-action="settings-tab" data-tab="'+id+'">'+tabs[id]+'</button>';
@@ -2967,14 +2966,7 @@
     if (action === 'approve-pairing' || action === 'deny-pairing') return decidePairing(btn.getAttribute('data-request-id'), action === 'approve-pairing');
     if (action === 'set-device-status') return setDeviceStatus(btn.getAttribute('data-device-id'), btn.getAttribute('data-device-status'));
     if (action === 'unlink-remote-device') return confirmAction('Desvincular dispositivo','Você precisará parear novamente para acessar este computador.',function(){fetch('/v1/pairing/unlink',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(response){if(response.ok)location.replace('/pair');else toast('Não foi possível desvincular.');}).catch(function(){toast('Conexão indisponível.');});});
-    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','banking','dda'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
-    if (action === 'save-dda-settings') return saveDdaSettings();
-    if (action === 'dda-check') return checkDdaSettings();
-    if (action === 'dda-disconnect') return disconnectDda();
-    if (action === 'dda-open-bills') return setScreen('bills');
-    if (action === 'dda-open-settings') { settingsTab='dda'; return setScreen('settings'); }
-    if (action === 'dda-sync') return checkDdaSettings();
-    if (action === 'dda-manual-import') return openBillForm({ __ddaImport:true });
+    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','banking'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
     if (action === 'check-for-updates') return checkForUpdates(false);
     if (action === 'force-update') return checkForUpdates(true);
     if (action === 'verify-update-modal') return checkForUpdates(false);
@@ -3120,7 +3112,6 @@
       if (!target || !target.id) return;
       if (target.id === 'permissions-profile-select') { permissionsProfileId=target.value; render(); return; }
       if (target.id.indexOf('settings-') === 0) { if(!hasModulePermission('settings','edit')){toast('Este perfil não pode editar configurações.');render();return;} return updateSetting(target); }
-      if (target.name === 'dda-mode') { render(); return; }
       if (target.id === 'home-current-resident') { homeExpensesData().currentResidentId=target.value; saveState(); render(); return; }
       var bindings = {
         'cards-status-filter':['cards','status'], 'cards-sort':['cards','sort'],
@@ -3242,7 +3233,7 @@
   };
 
   root.RBFinanceCore = Core;
-  root.RBFinanceApp = { openDdaBillImport: function(values){ openBillForm(Object.assign({__ddaImport:true}, values||{})); }, setScreen: setScreen, setSettingsTab: function(tab){ settingsTab=tab; } };
+  root.RBFinanceApp = { setScreen: setScreen, setSettingsTab: function(tab){ settingsTab=tab; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (root.document) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -26,7 +26,7 @@ test('rotas bancárias exigem tenant e não executam pagamentos sem provedor hom
   assert.match(api, /integrationType === 'dda'/);
 });
 
-test('interface do módulo fica integrada ao app e oferece conexões, DDA, consentimentos e histórico', () => {
+test('interface do módulo fica integrada ao app e oferece Open Finance, conexões, consentimentos e histórico', () => {
   assert.match(app, /id: 'banking'/);
   assert.match(app, /root\.RBBanking\.render/);
   assert.match(app, /banking:'Integrações bancárias'/);
@@ -34,5 +34,7 @@ test('interface do módulo fica integrada ao app e oferece conexões, DDA, conse
   assert.match(page, /<script src="banking\.js"><\/script>/);
   assert.match(ui, /renderSettings/);
   assert.doesNotMatch(ui, /\['settings','Configurações'\]/);
-  for (const action of ['banking-connect', 'banking-sync-dda', 'banking-revoke-consent', 'banking-import-bill']) assert.match(ui, new RegExp(action));
+  for (const action of ['banking-connect', 'banking-sync-all', 'banking-revoke-consent']) assert.match(ui, new RegExp(action));
+  assert.doesNotMatch(ui, /DDA|dda|Boletos/);
+  assert.doesNotMatch(app, /settingsTab='dda'/);
 });

@@ -39,8 +39,6 @@
 .plan-action { margin-top:8px; }
 .table-scroll { overflow:auto; }
 .table-scroll .table { min-width:620px; }
-.dda-status { display:grid; gap:5px; padding:14px 16px; margin:16px 0; border:1px solid rgba(244,198,81,.3); border-radius:14px; background:rgba(244,198,81,.07); }
-.dda-status span { color:var(--muted); font-size:13px; }
 @media (max-width:700px) { .commercial-account-actions { grid-template-columns:1fr; } }
 @media (max-width:560px) {
   .rb-account-dialog .rb-plan-choice { flex-basis:100%; }

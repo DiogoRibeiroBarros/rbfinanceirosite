@@ -22,18 +22,12 @@ test('site financeiro mantém a área de backup visível', () => {
   assert.match(readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8'), /data-action="save-local-backup"/);
 });
 
-test('DDA fica somente dentro de Configurações e oferece configuração do usuário final', () => {
+test('integrações bancárias ficam em Configurações e o módulo removido não aparece na interface', () => {
   const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(app, /\{ id: 'dda', title: 'DDA — Boletos Bancários'/);
-  assert.match(app, /dda:'DDA — Boletos'/);
-  assert.match(app, /data-action="save-dda-settings"/);
-  assert.match(app, /data-action="dda-check"/);
-  assert.match(app, /data-action="dda-disconnect"/);
-  assert.match(app, /data-action="dda-manual-import"/);
-  assert.match(app, /data-action="dda-open-settings"/);
-  assert.doesNotMatch(app, /data-action="dda-placeholder"/);
-  assert.match(app, /source:isDdaImport\?'dda'/);
-  assert.match(app, /item\.ddaStatus === 'imported'/);
+  assert.doesNotMatch(app, /dda:'DDA — Boletos'/);
+  assert.match(app, /Open Finance e conciliação/);
+  assert.match(app, /Cadastre um boleto para acompanhar vencimentos/);
 });
 
 test('erros de cadastro são exibidos dentro do modal', () => {
