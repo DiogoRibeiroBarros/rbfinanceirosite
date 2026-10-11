@@ -22,6 +22,15 @@ test('site financeiro mantém a área de backup visível', () => {
   assert.match(readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8'), /data-action="save-local-backup"/);
 });
 
+test('boletos geram código escaneável e permitem copiar a linha digitável', () => {
+  const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
+  assert.match(app, /CODE128_PATTERNS/);
+  assert.match(app, /boletoLineFromBarcode/);
+  assert.match(app, /data-action="copy-bill-line"/);
+  assert.match(app, /show-bill-barcode/);
+  assert.match(app, /Código para leitura no celular/);
+});
+
 test('integrações bancárias ficam em Configurações e o módulo removido não aparece na interface', () => {
   const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(app, /\{ id: 'dda', title: 'DDA — Boletos Bancários'/);
