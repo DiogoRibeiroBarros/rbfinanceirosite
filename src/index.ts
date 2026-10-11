@@ -1,5 +1,6 @@
 import { importMobileStore, mobileRoutes } from './mobile';
-export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string };
+import { bankingRoutes } from './banking';
+export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string; BANKING_MOCK_ENABLED?: string; BANKING_DATA_KEY?: string };
 
 export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
@@ -90,6 +91,8 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
   try {
     const mobile = await mobileRoutes(request, env, requireTenant);
     if (mobile) return mobile;
+    const banking = await bankingRoutes(request, env, requireTenant, requireAdmin);
+    if (banking) return banking;
     if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
     if (url.pathname === '/api/v1/payments/mercadopago/webhook' && request.method === 'POST') {
       const input = await body(request); const dataId = url.searchParams.get('data.id') || String((input.data as Record<string, unknown> | undefined)?.id || '');

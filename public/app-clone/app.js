@@ -22,6 +22,7 @@
     { id: 'invoices', title: 'Faturas', subtitle: 'Faturas abertas, pagamentos e vencimentos', icon: '📄' },
     { id: 'store-credit', title: 'Crediários', subtitle: 'Compras parceladas em lojas e parcelas a vencer', icon: '🛍️' },
     { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e preparação para DDA', icon: '🧾' },
+    { id: 'banking', title: 'Integrações bancárias', subtitle: 'Open Finance, DDA e conciliação', icon: '🏦' },
     { id: 'salary', title: 'Salário', subtitle: 'Salário bruto, proventos, descontos e líquido', icon: '💵' },
     { id: 'loans', title: 'Empréstimos', subtitle: 'Controle de parcelas a pagar e a receber', icon: '🏦' },
     { id: 'subscriptions', title: 'Assinaturas', subtitle: 'Aplicativos, jogos, streaming e recorrências', icon: '🔄' },
@@ -1284,7 +1285,7 @@
     var screen = screens.find(function(s){ return s.id === activeScreen; }) || screens[0];
     $('screen-title').textContent = screen.pageTitle || screen.title;
     $('screen-subtitle').textContent = screen.subtitle;
-    var monthHidden = ['account','plans','billing','dda','settings','help','institutions','categories','subscriptions','store-credit','bills'].indexOf(activeScreen) >= 0;
+    var monthHidden = ['account','plans','billing','dda','settings','help','institutions','categories','subscriptions','store-credit','bills','banking'].indexOf(activeScreen) >= 0;
     ['prev-month','month-label','next-month'].forEach(function(id){ var control=$(id); if(control) control.hidden=monthHidden; });
     $('month-label').textContent = monthTitle(selectedMonth);
     var html = renderActiveScreenHtml();
@@ -1303,6 +1304,7 @@
     if (activeScreen === 'invoices') html = renderInvoices();
     if (activeScreen === 'store-credit') html = renderStoreCredits();
     if (activeScreen === 'bills') html = renderBills();
+    if (activeScreen === 'banking') html = root.RBBanking ? root.RBBanking.render() : '';
     if (activeScreen === 'dda') html = renderDdaModule();
     if (activeScreen === 'salary') html = renderSalary();
     if (activeScreen === 'loans') html = renderLoans();
@@ -2942,6 +2944,10 @@
     var id = btn.getAttribute('data-id');
     if (!action) return;
     if(root.RBCommercial){var premiumFeature=action==='new-profile'?'multipleProfiles':action==='save-profile-permissions'?'permissions':(actionModule(action,btn)==='investments'&&actionPermission(action)?'investments':null);if(premiumFeature&&!root.RBCommercial.check(premiumFeature))return;}
+    if (root.RBBanking && action.indexOf('banking-') === 0) {
+      if (!canRunAction(action, btn)) return toast('Este perfil não possui permissão para esta ação.');
+      return root.RBBanking.handleAction(action, btn);
+    }
     if (isMobileSidebar() && $('app-shell').classList.contains('mobile-sidebar-open')) setMobileSidebar(true);
     if (action === 'toggle-theme') return toggleAppTheme();
     if (!canRunAction(action,btn)) return toast('Este perfil não possui permissão para esta ação.');
@@ -3172,6 +3178,7 @@
       if (imported) { saveState(); render(); toast(imported + ' lançamento(s) recebido(s) do aplicativo mobile.'); }
     });
     root.addEventListener('rb-commercial-changed',function(){var c=root.RBCommercial&&root.RBCommercial.status();if(c&&!c.onboarded&&!profileUnlockRequired&&!profileSelectionRequired)activeScreen='account';if(activeScreen==='account')render();});
+    root.addEventListener('rb-banking-render',function(){if(activeScreen==='banking')render();});
     render();
     lockActiveProfileOnStart();
   }
@@ -3234,6 +3241,7 @@
   };
 
   root.RBFinanceCore = Core;
+  root.RBFinanceApp = { openDdaBillImport: function(values){ openBillForm(Object.assign({__ddaImport:true}, values||{})); }, setScreen: setScreen };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (root.document) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
 })(typeof window !== 'undefined' ? window : globalThis);

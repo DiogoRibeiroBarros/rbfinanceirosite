@@ -1386,6 +1386,35 @@ body[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background:#7E8D76; }
 .update-status.success { color:var(--lime); }
 .update-status.error { color:var(--red); }
 .update-source { margin-top:12px; color:var(--muted); font-size:12px; }
+.banking-page { display:grid; gap:18px; padding-bottom:24px; }
+.banking-page .page-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.banking-page .page-head h2 { margin:4px 0 6px; }
+.banking-tabs { display:flex; flex-wrap:wrap; gap:8px; }
+.banking-tabs .settings-tab { border:1px solid var(--line); background:var(--surface-2); color:var(--text); border-radius:10px; padding:10px 14px; cursor:pointer; }
+.banking-tabs .settings-tab.active { background:var(--yellow); color:#17191d; border-color:var(--yellow); }
+.banking-overview-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.banking-kpi { min-width:0; }
+.banking-kpi .metric-value.green { color:var(--lime); }
+.banking-kpi .metric-value.yellow { color:var(--yellow); }
+.banking-kpi .metric-value.red { color:var(--red); }
+.banking-action-row { display:flex; flex-wrap:wrap; gap:10px; margin-top:18px; }
+.banking-connect-form { margin:16px 0; padding:16px; background:var(--surface-2); }
+.banking-list-item, .banking-bill-row { align-items:center; gap:14px; }
+.banking-list-item + .banking-list-item, .banking-bill-row + .banking-bill-row { border-top:1px solid var(--line); }
+.banking-bill-row { display:flex; justify-content:space-between; padding:16px 0; }
+.banking-bill-value { display:grid; gap:8px; justify-items:end; text-align:right; }
+.banking-bill-value strong { color:var(--lime); font-size:18px; }
+.banking-filter-row { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; }
+.banking-filter-row .active { border-color:var(--yellow); color:var(--yellow); }
+.banking-bills-list { display:grid; }
+.banking-settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.banking-provider-line { display:block; padding:10px 0; border-bottom:1px solid var(--line); }
+.banking-error { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border:1px solid color-mix(in srgb,var(--red) 55%,var(--line)); border-radius:12px; color:var(--red); background:color-mix(in srgb,var(--red) 10%,transparent); }
+.dda-security-note { margin-top:18px; padding:14px 16px; border:1px solid var(--line); border-radius:12px; color:var(--muted); background:var(--surface-2); }
+.banking-consent-check { display:flex; align-items:flex-start; gap:8px; color:var(--muted); font-size:13px; }
+.banking-consent-check input { margin-top:3px; }
+@media (max-width:900px) { .banking-overview-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .banking-settings-grid { grid-template-columns:1fr; } }
+@media (max-width:600px) { .banking-page .page-head { flex-direction:column; } .banking-overview-grid { grid-template-columns:1fr; } .banking-bill-row { align-items:flex-start; flex-direction:column; } .banking-bill-value { justify-items:start; text-align:left; } .banking-error { align-items:flex-start; flex-direction:column; } }
 @media (max-width:760px) {
   #app-shell { display:grid !important; grid-template-columns:0 minmax(0,1fr) !important; }
   #app-shell .main { grid-column:2 !important; min-width:0 !important; width:100% !important; }
