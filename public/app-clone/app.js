@@ -3018,6 +3018,7 @@
     if ($('app-version')) $('app-version').textContent='Versão '+APP_VERSION;
     loadAppSettings();
     loadState();
+    if (storageService && storageService.recovered) toast('Backup local recuperado. A cópia original foi preservada.');
     loadUiState();
     loadThemeState();
     loadSidebarState();
