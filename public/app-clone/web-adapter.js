@@ -3,7 +3,11 @@
   'use strict';
   var hiddenLabels = ['atualização', 'atualizacao', 'conexão', 'conexao', 'conectar ao desktop', 'pareamento'];
   function hideDesktopOnlyControls() {
-    document.querySelectorAll('button, a, .settings-tab, .settings-card, .setting-row, section, article').forEach(function (node) {
+    // Do not scan every section/article: a visible module can contain words
+    // such as "conexão" in its explanatory copy and would then receive the
+    // hidden attribute, taking its controls out of the hit-test tree. Limit
+    // this web-only cleanup to actual controls and known desktop cards.
+    document.querySelectorAll('button, a, .settings-tab, .settings-card, .setting-row, .update-settings-card').forEach(function (node) {
       if (node.closest('.rb-commercial-card, .rb-account-dialog, #rb-web-mobile-card')) return;
       var text = String(node.textContent || '').trim().toLowerCase();
       if (!text || text.length > 180) return;

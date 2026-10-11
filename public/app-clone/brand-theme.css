@@ -140,7 +140,7 @@ body.rb-finance[data-theme="light"] {
 .rb-web-mobile-card .remote-devices-section { padding: 20px; margin-top: 16px; }
 .rb-cloud-sync-note { margin-bottom: 20px; border-color: var(--rb-brand-gold, #e5b84b); }
 .rb-connection-screen { position:fixed; inset:0; z-index:1000; display:grid; place-items:center; padding:24px; background:radial-gradient(circle at 50% 0,rgba(35,68,108,.8),transparent 55%),#07111f; color:var(--text); }
-.rb-connection-screen[hidden] { display:none; }
+.rb-connection-screen[hidden] { display:none !important; visibility:hidden !important; pointer-events:none !important; }
 .rb-connection-card { width:min(520px,100%); padding:38px 30px; text-align:center; border:1px solid rgba(244,198,81,.28); border-radius:24px; background:linear-gradient(145deg,#12243a,#0c1828); box-shadow:0 24px 80px rgba(0,0,0,.45); }
 .rb-connection-card h1 { margin:12px 0 10px; font-size:clamp(26px,6vw,38px); }
 .rb-connection-card p { max-width:420px; margin:0 auto 24px; color:#b8c7da; line-height:1.6; }

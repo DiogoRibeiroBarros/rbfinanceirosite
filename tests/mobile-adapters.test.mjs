@@ -152,6 +152,8 @@ test('scripts, inicialização tardia e painel de pareamento preservam os contra
   assert.match(app, /document\.readyState === 'loading'/);
   assert.match(app, /!root\.RBTenantStorage/);
   assert.match(read('web-adapter.js'), /#rb-web-mobile-card/);
+  assert.match(read('web-sync.js'), /pointerEvents = 'none'/, 'a tela de conexão não pode continuar capturando cliques depois do bootstrap');
+  assert.doesNotMatch(read('web-adapter.js'), /, section, article\)/, 'o adaptador web não deve ocultar módulos inteiros por causa do texto');
   const panel = read('web-pairing.js');
   for (const action of ['copy-code', 'copy-link', 'code', 'refresh', 'approve', 'deny', 'inactive', 'blocked', 'active']) assert.ok(panel.includes('"' + action + '"') || panel.includes("'" + action + "'"));
   assert.match(panel, /encodeURIComponent\(button\.dataset\.id\)/);

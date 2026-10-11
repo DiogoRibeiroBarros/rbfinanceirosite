@@ -15,10 +15,30 @@
     if (!overlay) { overlay = document.createElement('section'); overlay.id = 'rb-connection-screen'; overlay.className = 'rb-connection-screen'; overlay.role = 'status'; document.body.appendChild(overlay); }
     var loading = mode === 'loading';
     overlay.innerHTML = '<div class="rb-connection-card"><div class="rb-connection-mark" aria-hidden="true">' + (loading ? '<span></span><span></span><span></span>' : '↗') + '</div><span class="settings-kicker">RB GESTÃO</span><h1>' + (loading ? 'Carregando o aplicativo' : 'Falha na comunicação') + '</h1><p>' + (detail || (loading ? 'Conectando sua conta com segurança.' : 'Não foi possível comunicar com o servidor agora. Seus dados locais continuam preservados.')) + '</p>' + (loading ? '<div class="rb-connection-progress" aria-hidden="true"><i></i></div>' : '<button type="button" class="primary-btn" data-connection-retry>Tentar novamente</button>') + '</div>';
+    // Explicitly restore the overlay when it is needed.  Some WebViews keep
+    // the computed style from a previous hidden state, so relying on the
+    // boolean attribute alone can leave an invisible layer intercepting taps.
     overlay.hidden = false;
+    if (overlay.style) {
+      overlay.style.display = 'grid';
+      overlay.style.visibility = 'visible';
+      overlay.style.pointerEvents = 'auto';
+    }
     var retry = overlay.querySelector('[data-connection-retry]'); if (retry) retry.onclick = function () { root.location.reload(); };
   }
-  function hideConnectionScreen() { var overlay = document.getElementById('rb-connection-screen'); if (overlay) overlay.hidden = true; }
+  function hideConnectionScreen() {
+    var overlay = document.getElementById('rb-connection-screen');
+    if (!overlay) return;
+    // The connection screen is only a bootstrap surface. Remove it after the
+    // application has started so it can never sit above a settings control.
+    overlay.hidden = true;
+    if (overlay.style) {
+      overlay.style.display = 'none';
+      overlay.style.visibility = 'hidden';
+      overlay.style.pointerEvents = 'none';
+    }
+    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+  }
   function financialCount(store){var shared=store?.sharedData||{},home=shared.homeExpenses||{};return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce(function(total,key){return total+(Array.isArray(shared[key])?shared[key].length:0);},0)+['residents','bills','residentDebts'].reduce(function(total,key){return total+(Array.isArray(home[key])?home[key].length:0);},0);}
   var save = root.RBStorageService.prototype.save;
   function api(data) {
