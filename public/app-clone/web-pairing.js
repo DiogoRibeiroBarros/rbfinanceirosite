@@ -3,8 +3,13 @@
   var card = null, state = null, inflight = false, timer = null, stopped = false;
   var tenant = new URLSearchParams(location.search).get('tenant') || '';
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function requestSignal(timeout) {
+    if (window.AbortSignal && typeof window.AbortSignal.timeout === 'function') return window.AbortSignal.timeout(timeout);
+    if (!window.AbortController) return undefined;
+    var controller = new window.AbortController(); window.setTimeout(function () { controller.abort(); }, timeout); return controller.signal;
+  }
   async function request(path, data) {
-    var response = await fetch('/api/v1/mobile-access' + (path || '') + '?tenantId=' + encodeURIComponent(tenant), { method: data === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (localStorage.getItem('rb_gestao_auth_token') || '') }, body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(12000) });
+    var response = await fetch('/api/v1/mobile-access' + (path || '') + '?tenantId=' + encodeURIComponent(tenant), { method: data === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (localStorage.getItem('rb_gestao_auth_token') || '') }, body: data === undefined ? undefined : JSON.stringify(data), signal: requestSignal(12000) });
     var result = await response.json(); if (!response.ok) throw new Error(result.message || result.error || 'Não foi possível concluir.'); return result;
   }
   function message(text) { if (card?.isConnected) card.querySelector('[role="status"]').textContent = text; }

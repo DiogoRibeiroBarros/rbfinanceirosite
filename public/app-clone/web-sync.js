@@ -4,7 +4,12 @@
   var tenant = new URLSearchParams(location.search).get('tenant') || 'local';
   root.RBTenantStorage = true;
   var key = 'rb_gestao_financeira_profiles_v1_' + tenant.replace(/[^a-zA-Z0-9_-]/g, '');
-  var draftKey = key + '_cloud_draft', version = 0, pending = null, busy = false, conflict = false, timer = null, stopped = false, recovered = false;
+  var draftKey = key + '_cloud_draft', version = 0, pending = null, busy = false, conflict = false, timer = null, stopped = false, recovered = false, started = false;
+  function requestSignal(timeout) {
+    if (root.AbortSignal && typeof root.AbortSignal.timeout === 'function') return root.AbortSignal.timeout(timeout);
+    if (!root.AbortController) return undefined;
+    var controller = new root.AbortController(); root.setTimeout(function () { controller.abort(); }, timeout); return controller.signal;
+  }
   function connectionScreen(mode, detail) {
     var overlay = document.getElementById('rb-connection-screen');
     if (!overlay) { overlay = document.createElement('section'); overlay.id = 'rb-connection-screen'; overlay.className = 'rb-connection-screen'; overlay.role = 'status'; document.body.appendChild(overlay); }
@@ -17,8 +22,10 @@
   function financialCount(store){var shared=store?.sharedData||{},home=shared.homeExpenses||{};return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce(function(total,key){return total+(Array.isArray(shared[key])?shared[key].length:0);},0)+['residents','bills','residentDebts'].reduce(function(total,key){return total+(Array.isArray(home[key])?home[key].length:0);},0);}
   var save = root.RBStorageService.prototype.save;
   function api(data) {
-    return fetch('/api/v1/mobile-access/store?tenantId=' + encodeURIComponent(tenant), { method: data ? 'PUT' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (localStorage.getItem('rb_gestao_auth_token') || '') }, body: data ? JSON.stringify(Object.assign({}, data, { tenantId: tenant })) : undefined, signal: AbortSignal.timeout(12000) }).then(async function (response) {
-      var result = await response.json();
+    return fetch('/api/v1/mobile-access/store?tenantId=' + encodeURIComponent(tenant), { method: data ? 'PUT' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (localStorage.getItem('rb_gestao_auth_token') || '') }, body: data ? JSON.stringify(Object.assign({}, data, { tenantId: tenant })) : undefined, signal: requestSignal(12000) }).then(async function (response) {
+      var raw = typeof response.text === 'function' ? await response.text() : '', result = {};
+      if (raw) { try { result = JSON.parse(raw); } catch (_) { result = {}; } }
+      else if (typeof response.json === 'function') { try { result = await response.json(); } catch (_) { result = {}; } }
       if (!response.ok) { var error = new Error(result.message || result.error || 'Falha na sincronização.'); error.status = response.status; error.reason = result.reason; if (result.reason === 'tenant_mismatch' || response.status === 401) root.top.location.href = '/gestao'; throw error; }
       return result;
     });
@@ -49,6 +56,7 @@
     } catch (error) {
       conflict = error.status === 409;
       if (conflict) note('A base mudou em outro aparelho. Suas alterações locais estão preservadas; escolha reabrir a base do servidor para continuar.', true);
+      else if (started) note('Comunicação temporariamente indisponível. As alterações locais continuam preservadas; tentaremos novamente automaticamente.', false);
       else connectionScreen('error', 'Não foi possível sincronizar com o servidor. As alterações locais continuam preservadas.');
     } finally { busy = false; }
     if (pending && !conflict && pending !== sent) void flush();
@@ -67,7 +75,7 @@
         version = Number(data.version); localStorage.setItem(key, JSON.stringify(data.profileStore));
         root.dispatchEvent(new CustomEvent('rb-profile-store-updated', { detail: data.profileStore }));
       }
-    } catch (error) { connectionScreen('error'); }
+    } catch (error) { if (started) note('Comunicação temporariamente indisponível. Os dados locais continuam disponíveis; tentando novamente.', false); else connectionScreen('error'); }
     finally { busy = false; }
     if (pending) void flush();
   }
@@ -94,6 +102,7 @@
     }
     var script = document.createElement('script'); script.src = 'app.js';
     script.onload = function () {
+      started = true;
       hideConnectionScreen();
       if(recovered)note('A base do servidor foi recuperada. A cópia local anterior ficou preservada neste navegador.',false);
       if (conflict) note('Há alterações locais pendentes e uma versão diferente no servidor. A cópia local foi preservada.', true);
