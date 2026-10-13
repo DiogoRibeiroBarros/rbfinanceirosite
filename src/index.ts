@@ -1,6 +1,6 @@
 import { importMobileStore, mobileRoutes } from './mobile';
-import { bankingRoutes } from './banking';
-export type Env = Cloudflare.Env & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string; BANKING_MOCK_ENABLED?: string; BANKING_DATA_KEY?: string };
+import { monitorRoutes, recordMonitorError, monitorModule, monitorMaintenance, type MonitorSecrets } from './monitor';
+export type Env = Cloudflare.Env & MonitorSecrets & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string };
 
 export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
 type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
@@ -80,7 +80,9 @@ export class TenantSyncCoordinator {
   async fetch(_request: Request) { return new Response(JSON.stringify({ ok: true, coordinator: this.state.id.toString() }), { headers: { 'content-type': 'application/json' } }); }
 }
 
-export default { async fetch(request: Request, env: Env): Promise<Response> {
+export default { async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  ctx.waitUntil(monitorMaintenance(env).catch(() => { console.error('RB_MONITOR_MAINTENANCE_FAILED'); }));
+}, async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') {
     const origin = request.headers.get('origin');
@@ -89,10 +91,10 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     return new Response(null, { headers });
   }
   try {
+    const monitor = await monitorRoutes(request, env, requireTenant);
+    if (monitor) return monitor;
     const mobile = await mobileRoutes(request, env, requireTenant);
     if (mobile) return mobile;
-    const banking = await bankingRoutes(request, env, requireTenant, requireAdmin);
-    if (banking) return banking;
     if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
     if (url.pathname === '/api/v1/payments/mercadopago/webhook' && request.method === 'POST') {
       const input = await body(request); const dataId = url.searchParams.get('data.id') || String((input.data as Record<string, unknown> | undefined)?.id || '');
@@ -414,5 +416,10 @@ export default { async fetch(request: Request, env: Env): Promise<Response> {
     if (url.pathname === '/admin' && env.ASSETS) return env.ASSETS.fetch(new Request(new URL('/index.html', request.url), request));
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return json({ error: 'Not found' }, 404);
-  } catch (error) { if (error instanceof Response) return error; console.error(JSON.stringify({ error: String(error) })); return json({ error: 'Erro interno' }, 500); }
+  } catch (error) {
+    if (error instanceof Response) return error;
+    console.error(JSON.stringify({ code: 'SERVER_EXCEPTION', module: monitorModule(url.pathname) }));
+    if (!url.pathname.includes('/monitor') && !url.pathname.includes('/ai-monitor')) ctx.waitUntil(recordMonitorError(env, { code: 'SERVER_EXCEPTION', module: monitorModule(url.pathname), stack: error instanceof Error ? error.stack : '' }, true).catch(() => { console.error('RB_MONITOR_RECORD_FAILED'); }));
+    return json({ error: 'Erro interno' }, 500);
+  }
 } };

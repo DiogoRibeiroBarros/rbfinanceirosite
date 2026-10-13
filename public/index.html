@@ -39,6 +39,9 @@
     },true);
     new MutationObserver(()=>{document.querySelectorAll('#modal-form').forEach(f=>f.noValidate=true);document.querySelectorAll('#modal-form input[name="password"]').forEach(f=>{f.required=false;f.removeAttribute('minlength')})}).observe(document.body,{childList:true,subtree:true});
   </script>
+  <link rel="stylesheet" href="/ai-monitor.css">
+  <script src="/ai-monitor.js" defer></script>
+  <script src="/monitor-client.js" defer></script>
   <script src="/admin-app.js" defer></script>
 </body>
 </html>

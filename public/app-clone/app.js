@@ -22,7 +22,6 @@
     { id: 'invoices', title: 'Faturas', subtitle: 'Faturas abertas, pagamentos e vencimentos', icon: '📄' },
     { id: 'store-credit', title: 'Crediários', subtitle: 'Compras parceladas em lojas e parcelas a vencer', icon: '🛍️' },
     { id: 'bills', title: 'Boletos', subtitle: 'Contas, vencimentos e pagamentos manuais', icon: '🧾' },
-    { id: 'banking', title: 'Integrações bancárias', subtitle: 'Open Finance e conciliação', icon: '🏦' },
     { id: 'salary', title: 'Salário', subtitle: 'Salário bruto, proventos, descontos e líquido', icon: '💵' },
     { id: 'loans', title: 'Empréstimos', subtitle: 'Controle de parcelas a pagar e a receber', icon: '🏦' },
     { id: 'subscriptions', title: 'Assinaturas', subtitle: 'Aplicativos, jogos, streaming e recorrências', icon: '🔄' },
@@ -231,20 +230,6 @@
     });
     return result;
   }
-  function defaultDdaSettings() {
-    return {
-      mode: 'open-finance',
-      provider: '',
-      institutionId: '',
-      document: '',
-      accountLabel: '',
-      consent: false,
-      syncFrequency: 'manual',
-      status: 'not-configured',
-      lastCheckedAt: '',
-      lastSyncAt: ''
-    };
-  }
   function defaultState() {
     return {
       version: '2.1.0-financial-core',
@@ -257,7 +242,6 @@
       invoicePayments: [],
       storeCredits: [],
       bills: [],
-      dda: defaultDdaSettings(),
       financialInstitutions: builtInInstitutions.map(function(item,index){return normalizeInstitution(item,index);}),
       bankAccounts: [],
       bankTransactions: [],
@@ -288,24 +272,11 @@
       });
     }
     base.categoryColors = ensureCategoryColors(base.categories, next.categoryColors);
-    var ddaSource = next.dda && typeof next.dda === 'object' ? next.dda : {};
-    base.dda = Object.assign(defaultDdaSettings(), ddaSource, {
-      mode: ddaSource.mode === 'manual' ? 'manual' : 'open-finance',
-      provider: String(ddaSource.provider || ''),
-      institutionId: String(ddaSource.institutionId || ''),
-      document: String(ddaSource.document || ''),
-      accountLabel: String(ddaSource.accountLabel || ''),
-      consent: ddaSource.consent === true,
-      syncFrequency: ['manual','daily','weekly'].indexOf(ddaSource.syncFrequency) >= 0 ? ddaSource.syncFrequency : 'manual',
-      status: ['not-configured','ready','disconnected'].indexOf(ddaSource.status) >= 0 ? ddaSource.status : 'not-configured',
-      lastCheckedAt: String(ddaSource.lastCheckedAt || ''),
-      lastSyncAt: String(ddaSource.lastSyncAt || '')
-    });
     ['entries','cards','cardTransactions','invoicePayments','storeCredits','bills','financialInstitutions','bankAccounts','bankTransactions','savingsBoxes','savingsMovements','investments','investmentMovements','patrimonySnapshots','loans','subscriptions','salaryRecords'].forEach(function (k) {
       if (!Array.isArray(base[k])) base[k] = [];
     });
     base.storeCredits=base.storeCredits.map(function(item){var parts=Math.max(1,Math.min(600,Number(item.installments||1))),payments=Array.isArray(item.payments)?item.payments:[];return Object.assign({},item,{id:String(item.id||uid()),storeName:String(item.storeName||item.store||'Loja'),description:String(item.description||''),totalCents:Math.max(0,Number.isInteger(item.totalCents)?item.totalCents:toCents(item.total||0)),installments:parts,paidInstallments:Math.max(0,Math.min(parts,Number(item.paidInstallments||payments.length||0))),payments:payments.map(function(payment,index){return Object.assign({},payment,{id:String(payment.id||uid()),installment:Number(payment.installment||index+1),amountCents:Math.max(0,Number.isInteger(payment.amountCents)?payment.amountCents:toCents(payment.amount||0)),date:String(payment.date||todayBR()),notes:String(payment.notes||'')});}),startDate:String(item.startDate||item.date||todayBR()),firstDueDate:String(item.firstDueDate||item.dueDate||item.startDate||todayBR()),notes:String(item.notes||''),createdAt:item.createdAt||new Date().toISOString(),updatedAt:item.updatedAt||item.createdAt||new Date().toISOString()});});
-    base.bills=base.bills.map(function(item){var status=['Pendente','Pago','Cancelado'].indexOf(item.status)>=0?item.status:'Pendente',payments=Array.isArray(item.payments)?item.payments:[];return Object.assign({},item,{id:String(item.id||uid()),payee:String(item.payee||item.beneficiary||'Beneficiário'),description:String(item.description||''),amountCents:Math.max(0,Number.isInteger(item.amountCents)?item.amountCents:toCents(item.amount||0)),dueDate:String(item.dueDate||todayBR()),status:status,recurrence:String(item.recurrence||'Avulso'),barcode:String(item.barcode||''),digitableLine:String(item.digitableLine||''),ddaStatus:String(item.ddaStatus||'manual'),source:String(item.source||'manual'),notes:String(item.notes||''),paidAt:String(item.paidAt||''),payments:payments.map(function(payment){return Object.assign({},payment,{id:String(payment.id||uid()),amountCents:Math.max(0,Number.isInteger(payment.amountCents)?payment.amountCents:toCents(payment.amount||0)),date:String(payment.date||todayBR()),notes:String(payment.notes||'')});}),createdAt:item.createdAt||new Date().toISOString(),updatedAt:item.updatedAt||item.createdAt||new Date().toISOString()});});
+    base.bills=base.bills.map(function(item){var status=['Pendente','Pago','Cancelado'].indexOf(item.status)>=0?item.status:'Pendente',payments=Array.isArray(item.payments)?item.payments:[],normalized=Object.assign({},item,{id:String(item.id||uid()),payee:String(item.payee||item.beneficiary||'Beneficiário'),description:String(item.description||''),amountCents:Math.max(0,Number.isInteger(item.amountCents)?item.amountCents:toCents(item.amount||0)),dueDate:String(item.dueDate||todayBR()),status:status,recurrence:String(item.recurrence||'Avulso'),barcode:String(item.barcode||''),digitableLine:String(item.digitableLine||''),notes:String(item.notes||''),paidAt:String(item.paidAt||''),payments:payments.map(function(payment){return Object.assign({},payment,{id:String(payment.id||uid()),amountCents:Math.max(0,Number.isInteger(payment.amountCents)?payment.amountCents:toCents(payment.amount||0)),date:String(payment.date||todayBR()),notes:String(payment.notes||'')});}),createdAt:item.createdAt||new Date().toISOString(),updatedAt:item.updatedAt||item.createdAt||new Date().toISOString()});delete normalized.ddaStatus;delete normalized.source;return normalized;});
     base.investmentCategories={};
     Object.keys(defaultInvestmentCategories).forEach(function(group){base.investmentCategories[group]=next.investmentCategories&&Array.isArray(next.investmentCategories[group])?next.investmentCategories[group].map(String).filter(Boolean):clone(defaultInvestmentCategories[group]);});
     if(next.investmentCategories)Object.keys(next.investmentCategories).forEach(function(group){if(!base.investmentCategories[group]&&Array.isArray(next.investmentCategories[group]))base.investmentCategories[group]=next.investmentCategories[group].map(String).filter(Boolean);});
@@ -1279,14 +1250,13 @@
   }
   function render() {
     if (!state) loadState();
-    if (activeScreen === 'dda') { activeScreen = 'settings'; settingsTab = 'banking'; }
     if (root.innerWidth <= 760 && $('app-shell')) { $('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important'); $('app-shell').querySelector('.main').style.setProperty('grid-column','2','important'); }
     renderProfileArea();
     renderNav();
     var screen = screens.find(function(s){ return s.id === activeScreen; }) || screens[0];
     $('screen-title').textContent = screen.pageTitle || screen.title;
     $('screen-subtitle').textContent = screen.subtitle;
-    var monthHidden = ['account','plans','billing','settings','help','institutions','categories','subscriptions','store-credit','bills','banking'].indexOf(activeScreen) >= 0;
+    var monthHidden = ['account','plans','billing','settings','help','institutions','categories','subscriptions','store-credit','bills'].indexOf(activeScreen) >= 0;
     ['prev-month','month-label','next-month'].forEach(function(id){ var control=$(id); if(control) control.hidden=monthHidden; });
     $('month-label').textContent = monthTitle(selectedMonth);
     var html = renderActiveScreenHtml();
@@ -1305,7 +1275,6 @@
     if (activeScreen === 'invoices') html = renderInvoices();
     if (activeScreen === 'store-credit') html = renderStoreCredits();
     if (activeScreen === 'bills') html = renderBills();
-    if (activeScreen === 'banking') html = root.RBBanking ? root.RBBanking.render() : '';
     if (activeScreen === 'salary') html = renderSalary();
     if (activeScreen === 'loans') html = renderLoans();
     if (activeScreen === 'subscriptions') html = renderSubscriptions();
@@ -1325,56 +1294,6 @@
   }
   function empty(icon, title, text) {
     return '<div class="empty"><span class="empty-icon">' + icon + '</span><strong>' + escapeHtml(title) + '</strong><p>' + escapeHtml(text) + '</p></div>';
-  }
-  function ddaDocument(value) { return String(value || '').replace(/\D/g, '').slice(0, 14); }
-  function ddaDocumentIsValid(value) { var normalized = ddaDocument(value); return normalized.length === 11 || normalized.length === 14; }
-  function ddaReadForm() {
-    var selectedMode = document.querySelector('input[name="dda-mode"]:checked');
-    return {
-      mode: selectedMode && selectedMode.value === 'manual' ? 'manual' : 'open-finance',
-      provider: String(($('dda-provider') || {}).value || '').trim(),
-      institutionId: String(($('dda-institution') || {}).value || '').trim(),
-      document: ddaDocument(($('dda-document') || {}).value || ''),
-      accountLabel: String(($('dda-account-label') || {}).value || '').trim(),
-      consent: !!(($('dda-consent') || {}).checked),
-      syncFrequency: String(($('dda-frequency') || {}).value || 'manual')
-    };
-  }
-  function ddaValidate(config) {
-    if (config.mode === 'manual') return '';
-    if (!config.provider) return 'Escolha o provedor que fará a conexão.';
-    if (!config.institutionId) return 'Escolha a instituição bancária.';
-    if (!ddaDocumentIsValid(config.document)) return 'Informe um CPF ou CNPJ válido.';
-    if (!config.consent) return 'Confirme o consentimento para consultar seus boletos.';
-    return '';
-  }
-  function saveDdaSettings() {
-    var config = ddaReadForm(), error = ddaValidate(config);
-    if (error) return toast(error);
-    state.dda = Object.assign(defaultDdaSettings(), state.dda || {}, config, { status: config.mode === 'manual' ? 'ready' : 'not-configured' });
-    saveState(); render(); toast(config.mode === 'manual' ? 'Importação manual configurada.' : 'Configuração salva. Verifique a conexão para concluir.');
-  }
-  function checkDdaSettings() {
-    var config = ddaReadForm(), error = ddaValidate(config);
-    if (error) return toast(error);
-    state.dda = Object.assign(defaultDdaSettings(), state.dda || {}, config, { status: 'ready', lastCheckedAt: new Date().toISOString() });
-    saveState(); render(); toast(config.mode === 'manual' ? 'Modo manual pronto para uso.' : 'Configuração validada. O consentimento bancário será concluído pelo provedor autorizado.');
-  }
-  function disconnectDda() {
-    confirmAction('Desconectar DDA', 'A configuração ficará preservada, mas nenhuma nova consulta será feita até você verificar a conexão novamente.', function(){ state.dda = Object.assign(defaultDdaSettings(), state.dda || {}, { status:'disconnected', consent:false, lastCheckedAt:'' }); saveState(); render(); toast('Integração DDA desconectada.'); });
-  }
-  function renderDdaModule() {
-    var config = Object.assign(defaultDdaSettings(), state.dda || {}), ddaBills = state.bills.filter(function(item){ return item.source === 'dda' || item.ddaStatus === 'dda' || item.ddaStatus === 'imported'; }), pending = ddaBills.filter(function(item){ return item.status !== 'Pago' && item.status !== 'Cancelado'; }), overdue = pending.filter(function(item){ return parseDateBR(item.dueDate) < new Date(); }), pendingTotal = pending.reduce(function(total,item){ return total + Number(item.amountCents || 0); },0);
-    var providers = [{value:'pluggy',label:'Pluggy — Open Finance'},{value:'belvo',label:'Belvo — Open Finance'},{value:'bank',label:'Open Finance do meu banco'},{value:'other',label:'Outro provedor autorizado'}];
-    var providerOptions = '<option value="">Selecione o provedor</option>' + providers.map(function(item){ return '<option value="'+item.value+'" '+(config.provider===item.value?'selected':'')+'>'+item.label+'</option>'; }).join('');
-    var institutionOptions = '<option value="">Selecione o banco</option>' + state.financialInstitutions.map(function(item){ return '<option value="'+escapeHtml(item.id)+'" '+(config.institutionId===item.id?'selected':'')+'>'+escapeHtml(item.name)+'</option>'; }).join('');
-    var statusReady = config.status === 'ready', fieldDisabled = config.mode === 'manual' ? ' disabled' : '', statusLabel = config.mode === 'manual' ? 'Modo manual ativo' : statusReady ? 'Configuração salva' : config.status === 'disconnected' ? 'Desconectado' : 'Aguardando configuração';
-    var statusText = config.mode === 'manual' ? 'Você pode importar boletos agora, sem conectar uma instituição.' : statusReady ? 'Os dados foram validados. A consulta automática depende da ativação do provedor Open Finance pelo administrador.' : 'Escolha o provedor, informe seus dados e salve para iniciar o consentimento seguro.';
-    return '<div class="dda-page"><div class="page-head"><div><span class="settings-kicker">CONFIGURAÇÕES · DDA</span><h2>DDA — Boletos bancários</h2><p class="card-subtitle">Configure uma vez e acompanhe boletos autorizados sem expor sua senha bancária ao RB Gestão.</p></div><span class="dda-status-chip '+(statusReady?'ready':'')+'">'+statusLabel+'</span></div>'+ 
-      '<section class="grid grid-4 banking-kpis">'+metricCard('Boletos encontrados',String(ddaBills.length),ddaBills.length?'green':'muted',config.lastCheckedAt?'Última verificação '+formatDateBR(new Date(config.lastCheckedAt)):'Ainda não consultado')+metricCard('A vencer',String(Math.max(0,pending.length-overdue.length)),pending.length?'yellow':'muted','Títulos pendentes')+metricCard('Vencidos',String(overdue.length),overdue.length?'red':'green','Requer atenção')+metricCard('Total pendente',moneyFromCents(pendingTotal),pendingTotal?'yellow':'muted','Sem débito automático')+'</section>'+ 
-      '<section class="card settings-section dda-guide-card"><div class="settings-heading"><div><span class="settings-kicker">COMO FUNCIONA</span><h3 class="card-title">Configure em três passos</h3><p class="card-subtitle">A autorização é feita pelo provedor; o RB Gestão apenas organiza os títulos que você permitir consultar.</p></div><span class="settings-icon">🏦</span></div><ol class="dda-steps"><li><b>Escolha o provedor</b><span>Use o provedor indicado pelo seu banco ou pela administração do serviço.</span></li><li><b>Informe sua identificação</b><span>CPF/CNPJ e banco servem apenas para iniciar o consentimento.</span></li><li><b>Autorize e verifique</b><span>Conclua o login no provedor e volte para confirmar a configuração.</span></li></ol><p class="dda-security-note">🔒 Não informe senha bancária, token ou código de agência neste site. O consentimento acontece no ambiente do provedor.</p></section>'+ 
-      '<section class="card settings-section dda-config-card"><div class="settings-heading"><div><span class="settings-kicker">CONFIGURAÇÃO DA CONTA</span><h3 class="card-title">Sua conexão DDA</h3><p class="card-subtitle">Preencha os campos, salve e depois valide a configuração.</p></div><span class="settings-icon">⚙️</span></div><div class="dda-status-banner '+(statusReady?'ready':'')+'"><strong>'+statusLabel+'</strong><span>'+statusText+'</span></div><div class="dda-choice-grid"><label class="dda-choice '+(config.mode==='open-finance'?'active':'')+'"><input type="radio" id="dda-mode-open" name="dda-mode" value="open-finance" '+(config.mode==='open-finance'?'checked':'')+'><span><b>Conectar banco via Open Finance</b><small>Consulta autorizada de títulos pelo provedor.</small></span></label><label class="dda-choice '+(config.mode==='manual'?'active':'')+'"><input type="radio" id="dda-mode-manual" name="dda-mode" value="manual" '+(config.mode==='manual'?'checked':'')+'><span><b>Usar somente importação manual</b><small>Cadastre boletos sem conectar uma instituição.</small></span></label></div><div class="form-grid dda-form-grid"><div class="field"><label for="dda-provider">Provedor de conexão</label><select class="select" id="dda-provider"'+fieldDisabled+'>'+providerOptions+'</select><small class="form-note">Escolha somente um provedor contratado ou liberado para sua conta.</small></div><div class="field"><label for="dda-institution">Instituição bancária</label><select class="select" id="dda-institution"'+fieldDisabled+'>'+institutionOptions+'</select></div><div class="field"><label for="dda-document">CPF ou CNPJ</label><input class="input" id="dda-document" inputmode="numeric" autocomplete="off" maxlength="18" value="'+escapeHtml(config.document)+'" placeholder="Somente números ou documento formatado"'+fieldDisabled+'></div><div class="field"><label for="dda-account-label">Nome para identificar esta conexão</label><input class="input" id="dda-account-label" maxlength="60" value="'+escapeHtml(config.accountLabel)+'" placeholder="Ex.: Minha conta principal"></div><div class="field"><label for="dda-frequency">Frequência de consulta</label><select class="select" id="dda-frequency"'+fieldDisabled+'><option value="manual" '+(config.syncFrequency==='manual'?'selected':'')+'>Somente quando eu solicitar</option><option value="daily" '+(config.syncFrequency==='daily'?'selected':'')+'>Uma vez por dia</option><option value="weekly" '+(config.syncFrequency==='weekly'?'selected':'')+'>Uma vez por semana</option></select></div><label class="dda-consent"><input type="checkbox" id="dda-consent" '+(config.consent?'checked':'')+fieldDisabled+'><span>Autorizo a consulta dos boletos desta conta pelo provedor escolhido. Posso desconectar a qualquer momento.</span></label></div><div class="row wrap settings-actions"><button class="lime-btn" data-action="save-dda-settings">Salvar configuração</button><button class="secondary-btn" data-action="dda-check">Validar configuração</button><button class="secondary-btn" data-action="dda-manual-import">Importar boleto DDA</button><button class="secondary-btn" data-action="dda-open-bills">Ver boletos</button>'+(config.status==='ready'&&config.mode==='open-finance'?'<button class="danger-btn" data-action="dda-disconnect">Desconectar</button>':'')+'</div><p class="form-note">O módulo não realiza pagamentos nem débito automático. Para consulta bancária em tempo real, o administrador ainda precisa ativar um provedor Open Finance compatível.</p></section>'+
-      '<section class="card settings-section dda-results-card"><div class="settings-heading"><div><span class="settings-kicker">TÍTULOS CONSULTADOS</span><h3 class="card-title">Boletos DDA</h3><p class="card-subtitle">Os boletos importados pelo provedor aparecerão separados dos cadastros manuais.</p></div></div>'+(ddaBills.length?'<div class="list">'+ddaBills.map(function(item){ return '<div class="item"><div class="item-main"><strong>'+escapeHtml(item.payee)+'</strong><small>'+escapeHtml(item.dueDate)+' · '+escapeHtml(item.status)+'</small></div><strong>'+moneyFromCents(item.amountCents)+'</strong></div>'; }).join('')+'</div>':empty('🧾','Nenhum boleto DDA','Salve a configuração e conclua o consentimento no provedor para consultar títulos.'))+'</section></div>';
   }
   function dashboardHealth(d) {
     if (d.expectedBalance < 0) return { title: 'Atenção ao saldo previsto', text: 'O mês está projetado para fechar negativo. Revise despesas, assinaturas e parcelas antes do vencimento.', cls: 'red' };
@@ -1580,10 +1499,9 @@
   }
   function openBillForm(existing) {
     existing=existing||{};
-    var isDdaImport=existing.__ddaImport===true;
     var lineHint='Opcional para um cadastro manual.';
     var body='<div class="form-grid">'+field('Beneficiário','billPayee','text',existing.payee||'','required maxlength="100"')+field('Valor','billAmount','text',existing.amountCents?(Number(existing.amountCents)/100).toFixed(2).replace('.',','):'','required inputmode="decimal"')+field('Vencimento','billDueDate','date',existing.dueDate?dateInputFromBR(existing.dueDate):dateInputFromBR(todayBR()),'required')+selectField('Recorrência','billRecurrence',['Avulso','Mensal','Anual'],existing.recurrence||'Avulso')+field('Código de barras','billBarcode','text',existing.barcode||'','maxlength="80" inputmode="numeric"')+field('Linha digitável','billDigitableLine','text',existing.digitableLine||'','maxlength="80" inputmode="numeric"')+'<div class="field form-full"><label>Código para leitura no celular</label><div id="bill-barcode-preview" class="bill-barcode-preview">'+(barcodeSvg(existing.barcode||existing.digitableLine, true)||'<span class="form-note">Digite o código de barras para gerar a imagem.</span>')+'</div><button type="button" class="secondary-btn" id="copy-bill-line-form" '+(!existing.digitableLine?'disabled':'')+'>Copiar linha digitável</button></div>'+field('Descrição (opcional)','billDescription','text',existing.description||'','maxlength="120"')+textareaField('Observações','billNotes',existing.notes||'')+'</div><p class="form-note">'+lineHint+' O registro não debita automaticamente nenhuma conta.</p>';
-    showModal(existing.id?'Editar boleto':'Novo boleto','Cadastre o compromisso sem debitar automaticamente uma conta.',body,function(fd){var payee=String(fd.get('billPayee')||'').trim(),amount=toCents(fd.get('billAmount')),barcode=String(fd.get('billBarcode')||'').trim(),digitableLine=String(fd.get('billDigitableLine')||'').trim();if(!payee||amount<=0)return toast('Informe o beneficiário e um valor maior que zero.');var item=existing.id?state.bills.find(function(x){return x.id===existing.id;}):{id:uid(),status:'Pendente',source:'manual',ddaStatus:'manual',createdAt:new Date().toISOString()};if(!item)return;Object.assign(item,{payee:payee,amountCents:amount,dueDate:dateBRFromInput(fd.get('billDueDate')),recurrence:String(fd.get('billRecurrence')||'Avulso'),barcode:barcode,digitableLine:digitableLine,description:String(fd.get('billDescription')||'').trim(),notes:String(fd.get('billNotes')||'').trim(),source:existing.id?String(item.source||'manual'):'manual',updatedAt:new Date().toISOString()});saveState();closeModal();render();toast(existing.id?'Boleto atualizado.':'Boleto cadastrado.');},'small');
+    showModal(existing.id?'Editar boleto':'Novo boleto','Cadastre o compromisso sem debitar automaticamente uma conta.',body,function(fd){var payee=String(fd.get('billPayee')||'').trim(),amount=toCents(fd.get('billAmount')),barcode=String(fd.get('billBarcode')||'').trim(),digitableLine=String(fd.get('billDigitableLine')||'').trim();if(!payee||amount<=0)return toast('Informe o beneficiário e um valor maior que zero.');var item=existing.id?state.bills.find(function(x){return x.id===existing.id;}):{id:uid(),status:'Pendente',createdAt:new Date().toISOString()};if(!item)return;Object.assign(item,{payee:payee,amountCents:amount,dueDate:dateBRFromInput(fd.get('billDueDate')),recurrence:String(fd.get('billRecurrence')||'Avulso'),barcode:barcode,digitableLine:digitableLine,description:String(fd.get('billDescription')||'').trim(),notes:String(fd.get('billNotes')||'').trim(),updatedAt:new Date().toISOString()});if(!existing.id)state.bills.push(item);saveState();closeModal();render();toast(existing.id?'Boleto atualizado.':'Boleto cadastrado.');},'small');
     var barcodeInput=$('billBarcode'), lineInput=$('billDigitableLine'), preview=$('bill-barcode-preview'), copyButton=$('copy-bill-line-form'), generatedLine=!lineInput||!lineInput.value.trim();
     function refreshBillBarcodePreview(){ var barcode=barcodeInput&&barcodeInput.value||''; if(generatedLine&&lineInput){var derived=boletoLineFromBarcode(barcode);if(derived)lineInput.value=derived;} if(preview) preview.innerHTML=barcodeSvg(barcode||lineInput&&lineInput.value,true)||'<span class="form-note">Digite o código de barras para gerar a imagem.</span>'; if(copyButton){copyButton.disabled=!(lineInput&&lineInput.value.trim());copyButton.onclick=function(){copyBillValue(lineInput.value,'Linha digitável copiada.');};} }
     if(barcodeInput) barcodeInput.addEventListener('input',refreshBillBarcodePreview); if(lineInput) lineInput.addEventListener('input',function(){generatedLine=false;refreshBillBarcodePreview();}); refreshBillBarcodePreview();
@@ -2263,7 +2181,7 @@
 
   // Each tab owns its DOM. No positional CSS selectors or hidden sibling panels.
   function renderSettings() {
-    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros', banking:'Integrações bancárias' };
+    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros' };
     if (!Object.prototype.hasOwnProperty.call(tabs, settingsTab)) settingsTab = 'system';
     var panel = '';
     switch (settingsTab) {
@@ -2271,7 +2189,6 @@
       case 'appearance': panel = renderAppearanceSettings(); break;
       case 'backup': panel = renderBackupSettings(); break;
       case 'registrations': panel = renderProfilePermissionsSettings() || '<section class="card settings-section permissions-settings-card"><h2>Perfis e permissões</h2><p>Somente o administrador pode gerenciar os perfis e as permissões.</p></section>'; break;
-      case 'banking': panel = root.RBBanking ? root.RBBanking.renderSettings() : '<section class="card settings-section"><h2>Integrações bancárias</h2><p>Carregando as configurações bancárias.</p></section>'; break;
     }
     var tabsHtml = Object.keys(tabs).map(function(id) {
       return '<button type="button" role="tab" id="settings-tab-'+id+'" aria-controls="settings-panel" aria-selected="'+(settingsTab===id)+'" class="settings-tab '+(settingsTab===id?'active':'')+'" data-action="settings-tab" data-tab="'+id+'">'+tabs[id]+'</button>';
@@ -2971,10 +2888,6 @@
     var id = btn.getAttribute('data-id');
     if (!action) return;
     if(root.RBCommercial){var premiumFeature=action==='new-profile'?'multipleProfiles':action==='save-profile-permissions'?'permissions':(actionModule(action,btn)==='investments'&&actionPermission(action)?'investments':null);if(premiumFeature&&!root.RBCommercial.check(premiumFeature))return;}
-    if (root.RBBanking && action.indexOf('banking-') === 0) {
-      if (!canRunAction(action, btn)) return toast('Este perfil não possui permissão para esta ação.');
-      return root.RBBanking.handleAction(action, btn);
-    }
     if (isMobileSidebar() && $('app-shell').classList.contains('mobile-sidebar-open')) setMobileSidebar(true);
     if (action === 'toggle-theme') return toggleAppTheme();
     if (!canRunAction(action,btn)) return toast('Este perfil não possui permissão para esta ação.');
@@ -2993,7 +2906,7 @@
     if (action === 'approve-pairing' || action === 'deny-pairing') return decidePairing(btn.getAttribute('data-request-id'), action === 'approve-pairing');
     if (action === 'set-device-status') return setDeviceStatus(btn.getAttribute('data-device-id'), btn.getAttribute('data-device-status'));
     if (action === 'unlink-remote-device') return confirmAction('Desvincular dispositivo','Você precisará parear novamente para acessar este computador.',function(){fetch('/v1/pairing/unlink',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(response){if(response.ok)location.replace('/pair');else toast('Não foi possível desvincular.');}).catch(function(){toast('Conexão indisponível.');});});
-    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations','banking'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
+    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
     if (action === 'check-for-updates') return checkForUpdates(false);
     if (action === 'force-update') return checkForUpdates(true);
     if (action === 'verify-update-modal') return checkForUpdates(false);
@@ -3199,7 +3112,6 @@
       if (imported) { saveState(); render(); toast(imported + ' lançamento(s) recebido(s) do aplicativo mobile.'); }
     });
     root.addEventListener('rb-commercial-changed',function(){var c=root.RBCommercial&&root.RBCommercial.status();if(c&&!c.onboarded&&!profileUnlockRequired&&!profileSelectionRequired)activeScreen='account';if(activeScreen==='account')render();});
-    root.addEventListener('rb-banking-render',function(){if(activeScreen==='banking'||(activeScreen==='settings'&&settingsTab==='banking'))render();});
     render();
     lockActiveProfileOnStart();
   }

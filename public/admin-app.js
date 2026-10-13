@@ -40,6 +40,7 @@
     state.plans = plans.plans || [];
     state.mercadopago = mercadopago;
     state.planRequests = planRequests.requests || [];
+    window.RBMonitor?.start({ api, esc, toast, navigate: () => { state.page = 'monitor'; render(); }, isVisible: () => state.page === 'monitor' && !$('#app').classList.contains('hidden') });
   }
 
   function filteredClients() {
@@ -77,13 +78,14 @@
   function settings() { const planRows=state.plans.map((plan)=>`<div class="list-row"><span><strong>${esc(plan.name)}</strong><br><small class="muted">${esc(plan.code)} · ${plan.perpetual?'Vitalício':`${plan.durationDays||30} dias`} · ${(Number(plan.amountCents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</small></span><span class="actions"><span class="status ${plan.active?'ok':'off'}">${plan.active?'Ativo':'Inativo'}</span><button class="btn" data-action="edit-plan" data-id="${esc(plan.code)}">Editar</button>${['FREE', 'PRO', 'BUSINESS', 'VIP'].includes(plan.code)?'':`<button class="btn btn-danger" data-action="delete-plan" data-id="${esc(plan.code)}">Excluir</button>`}</span></div>`).join(''); const mp=state.mercadopago||{}; const mpStatus=mp.configured?"Ativa":"Pendente", pixStatus=mp.pixEnabled?"Aceito":"Desativado", cardStatus=mp.cardEnabled?"Aceito":"Desativado"; return head('CONFIGURAÇÕES', 'Preferências do portal', 'Configure segurança, pagamentos e os planos oferecidos no aplicativo.', '<button class="btn btn-primary" data-action="new-plan">+ Novo plano</button>') + `<div class="grid two"><div class="card"><div class="eyebrow">Planos e permissões</div><h2>Catálogo de planos</h2><p class="muted">Altere valores, validade, limites e permissões. Clientes existentes preservam seus dados.</p><div class="list">${planRows||'<p class="muted">Nenhum plano cadastrado.</p>'}</div></div><div class="card"><div class="eyebrow">Mercado Pago</div><h2>Recebimentos</h2><p class="muted">As credenciais são armazenadas criptografadas no servidor e nunca são exibidas novamente.</p><div class="list"><div class="list-row"><span>API configurada</span><span class="status ${mp.configured?'ok':'off'}">${mpStatus}</span></div><div class="list-row"><span>Pix</span><span class="status ${mp.pixEnabled?'ok':'off'}">${pixStatus}</span></div><div class="list-row"><span>Cartão de crédito</span><span class="status ${mp.cardEnabled?'ok':'off'}">${cardStatus}</span></div></div><button class="btn btn-primary" data-action="edit-mercadopago" style="margin-top:16px">Configurar Mercado Pago</button><div class="eyebrow" style="margin-top:24px">Segurança</div><div class="list"><div class="list-row"><span>HTTPS obrigatório</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Isolamento por tenant</span><span class="status ok">Ativo</span></div><div class="list-row"><span>Senhas PBKDF2</span><span class="status ok">Ativo</span></div></div></div></div>`; }
 
   function render() {
-    const pages = { overview, clients, licenses, devices, requests, audit, settings };
+    const pages = { overview, clients, licenses, devices, requests, audit, settings, monitor: () => window.RBMonitor?.render() || '' };
     if (!pages[state.page]) state.page = 'overview';
     content.innerHTML = pages[state.page]();
     sessionStorage.setItem('rb_admin_page', state.page);
     const active = document.querySelector(`[data-page="${state.page}"]`);
     $('#top-title').textContent = active?.querySelector('.nav-label')?.textContent || 'Visão geral';
     document.querySelectorAll('[data-page]').forEach((button) => button.classList.toggle('active', button.dataset.page === state.page));
+    if (state.page === 'monitor') window.RBMonitor?.mounted();
   }
 
   function toast(message, danger = false) {
@@ -191,7 +193,7 @@
       $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); render(); message.textContent = 'Acesso autorizado.';
     } catch (error) { localStorage.removeItem('rb_admin_token'); message.textContent = error.message; message.style.color = '#ffaaaa'; }
   });
-  $('#logout').addEventListener('click', async () => { try { if (token()) await api('/api/v1/auth/logout', { method: 'POST', data: {} }); } catch {} localStorage.removeItem('rb_admin_token'); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); });
+  $('#logout').addEventListener('click', async () => { window.RBMonitor?.stop(); try { if (token()) await api('/api/v1/auth/logout', { method: 'POST', data: {} }); } catch {} localStorage.removeItem('rb_admin_token'); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); });
   $('#menu-toggle').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
 
   (async () => {

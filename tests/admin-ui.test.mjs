@@ -31,12 +31,18 @@ test('boletos geram código escaneável e permitem copiar a linha digitável', (
   assert.match(app, /Código para leitura no celular/);
 });
 
-test('integrações bancárias ficam em Configurações e o módulo removido não aparece na interface', () => {
+test('integrações bancárias e DDA não aparecem mais na interface', () => {
   const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(app, /\{ id: 'dda', title: 'DDA — Boletos Bancários'/);
   assert.doesNotMatch(app, /dda:'DDA — Boletos'/);
-  assert.match(app, /Open Finance e conciliação/);
+  assert.doesNotMatch(app, /Open Finance|RBBanking|rb-banking-render/);
   assert.match(app, /Cadastre um boleto para acompanhar vencimentos/);
+});
+
+test('novo boleto é inserido na lista antes da persistência', () => {
+  const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
+  assert.match(app, /if\(!existing\.id\)state\.bills\.push\(item\);saveState\(\)/);
+  assert.doesNotMatch(app, /ddaStatus:String|ddaStatus:'manual'/);
 });
 
 test('erros de cadastro são exibidos dentro do modal', () => {
