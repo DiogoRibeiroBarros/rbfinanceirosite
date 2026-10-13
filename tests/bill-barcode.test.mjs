@@ -26,3 +26,11 @@ test('gera Interleaved 2 de 5 com módulos inteiros e área silenciosa', () => {
   assert.doesNotMatch(svg, /preserveAspectRatio="none"/);
   assert.equal((svg.match(/<rect /g) || []).length, 115);
 });
+
+test('interface mostra o código completo sem rolagem horizontal', () => {
+  const css = readFileSync(new URL('../public/app-clone/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.modal\.bill-barcode-modal \{ width:min\(1050px,100%\); \}/);
+  assert.match(css, /\.bill-barcode-svg \{[^}]*width:100%;[^}]*max-width:858px;/);
+  assert.match(css, /\.bill-barcode-preview \{[^}]*overflow:hidden;/);
+  assert.doesNotMatch(css, /bill-barcode-svg \{ width:100%; min-width:/);
+});

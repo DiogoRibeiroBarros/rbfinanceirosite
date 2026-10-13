@@ -202,14 +202,13 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .bills-page > .grid { margin-top: 24px; }
 .bills-page > .bills-list-panel { margin-top: 24px; }
-.bill-barcode-preview { display:block; min-height:112px; padding:18px; border:1px solid #d8d8d8; border-radius:12px; background:#fff; overflow:auto; text-align:center; }
-.bill-barcode-svg { display:block; width:auto; max-width:none; height:auto; margin:0 auto; background:#fff; image-rendering:pixelated; }
+.bill-barcode-preview { display:block; min-height:112px; padding:18px; border:1px solid #d8d8d8; border-radius:12px; background:#fff; overflow:hidden; text-align:center; }
+.bill-barcode-svg { display:block; width:100%; max-width:858px; height:auto; margin:0 auto; background:#fff; image-rendering:pixelated; }
 .bill-barcode-large { min-height:160px; padding:24px; }
-.bill-barcode-modal { width:min(980px,100%); }
+.modal.bill-barcode-modal { width:min(1050px,100%); }
 .bill-line-label { display:block; margin-top:18px; color:var(--muted); font-size:12px; font-weight:800; }
 .bill-line-copy { display:flex; gap:8px; align-items:center; }
 .bill-line-copy .input { flex:1; min-width:0; }
-@media (max-width:900px) { .bill-barcode-preview .bill-barcode-svg { width:100%; min-width:620px; } }
 @media (max-width:600px) { .bill-line-copy { align-items:stretch; flex-direction:column; } }
 .store-credit-page > .grid { margin-top: 24px; }
 .store-credit-page > .store-credit-list-panel { margin-top: 24px; }
