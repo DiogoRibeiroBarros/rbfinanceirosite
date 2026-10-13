@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 
 const origin = 'https://rbfinanceirosite-api.rbgestao.workers.dev';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const releaseToken = `${version}-${Date.now()}`;
 const results = [];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 async function get(path) {
@@ -13,7 +14,7 @@ async function get(path) {
   return response;
 }
 async function asset(path, file) {
-  const response = await get(path + '?rb_release=' + encodeURIComponent(version));
+  const response = await get(path + '?rb_release=' + encodeURIComponent(releaseToken));
   assert.equal(response.status, 200, path);
   const expected = readFileSync(new URL('../public/' + file, import.meta.url));
   assert.equal(hash(Buffer.from(await response.arrayBuffer())), hash(expected), 'Published bytes differ: ' + path);
