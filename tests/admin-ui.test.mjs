@@ -24,7 +24,8 @@ test('site financeiro mantém a área de backup visível', () => {
 
 test('boletos geram código escaneável e permitem copiar a linha digitável', () => {
   const app = readFileSync(new URL('../public/app-clone/app.js', import.meta.url), 'utf8');
-  assert.match(app, /CODE128_PATTERNS/);
+  assert.match(app, /ITF_PATTERNS/);
+  assert.match(app, /shape-rendering="crispEdges"/);
   assert.match(app, /boletoLineFromBarcode/);
   assert.match(app, /data-action="copy-bill-line"/);
   assert.match(app, /show-bill-barcode/);
