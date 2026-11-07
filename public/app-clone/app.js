@@ -81,6 +81,7 @@
   var profileSelectionRequired = false;
   var unlockedProfiles = {};
   var permissionsProfileId = '';
+  var consolidatedView = false;
   var remoteAccessStatus = { publicUrl:'', accessToken:'', accessUrl:'', port:41732 };
   var appTheme = 'dark';
   var reportTheme = 'light';
@@ -332,17 +333,13 @@
     return ((parts[0] || 'P').charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
   }
   function defaultProfilePermissions() {
-    var result = {};
-    screens.forEach(function(screen){ result[screen.id] = { view:true, create:true, edit:true }; });
-    return result;
+    return root.RBPermissionService ? root.RBPermissionService.normalizePermissions({}, screens) : screens.reduce(function(result,screen){
+      result[screen.id]={mode:'individual',profileIds:[],operations:{view:true,create:true,edit:true,delete:true,import:true,reconcile:true,export:true,administer:true}};
+      return result;
+    },{});
   }
   function normalizeProfilePermissions(value) {
-    var source = value && typeof value === 'object' ? value : {}, result = defaultProfilePermissions();
-    screens.forEach(function(screen){
-      var item = source[screen.id] || {};
-      result[screen.id] = { view:item.view !== false, create:item.create !== false, edit:item.edit !== false };
-    });
-    return result;
+    return root.RBPermissionService ? root.RBPermissionService.normalizePermissions(value, screens) : defaultProfilePermissions();
   }
   async function verifyAndUpgradeProfile(password, profile) {
     var security=root.RBProfileSecurity;
@@ -354,6 +351,9 @@
   function normalizeProfile(profile, index) {
     profile = profile && typeof profile === 'object' ? profile : {};
     var photo = typeof profile.photo === 'string' && /^data:image\/(?:png|jpe?g|webp);base64,/i.test(profile.photo) ? profile.photo : '';
+    var role=profile.role === 'administrator' || Number(index || 0) === 0 ? 'administrator' : 'user';
+    var normalizedPermissions=normalizeProfilePermissions(profile.permissions);
+    if(role!=='administrator'&&normalizedPermissions.settings&&normalizedPermissions.settings.operations)normalizedPermissions.settings.operations.administer=false;
     return {
       id: profile.id || uid(),
       name: String(profile.name || ('Perfil ' + (Number(index || 0) + 1))).trim() || 'Perfil',
@@ -366,8 +366,12 @@
       passwordIterations: profile.passwordIterations || 0,
       passwordHash: typeof profile.passwordHash === 'string' ? profile.passwordHash : '',
       passwordType: profile.passwordType === 'pin' ? 'pin' : (profile.passwordHash ? 'legacy' : ''),
-      role: profile.role === 'administrator' || Number(index || 0) === 0 ? 'administrator' : 'user',
-      permissions: normalizeProfilePermissions(profile.permissions),
+      role: role,
+      kind: profile.kind === 'home' ? 'home' : 'person',
+      loginEnabled: profile.kind === 'home' || profile.loginEnabled === false ? false : true,
+      active: profile.active !== false,
+      familyMember: profile.familyMember !== false,
+      permissions: normalizedPermissions,
       createdAt: profile.createdAt || new Date().toISOString(),
       updatedAt: profile.updatedAt || profile.createdAt || new Date().toISOString(),
       data: normalizeState(profile.data)
@@ -375,7 +379,10 @@
   }
   function createProfileStoreFromLegacy(legacyState) {
     var profile = normalizeProfile({ name:'Perfil Principal', avatar:'initials', color:'#b7ff3c', data:normalizeState(legacyState) }, 0);
-    return { version:'2.0-users', activeProfileId:profile.id, profiles:[profile], sharedData:profile.data, migratedAt:new Date().toISOString() };
+    var casa = normalizeProfile({ id:'profile-casa', name:'Casa', avatar:'initials', color:'#f4bf45', kind:'home', loginEnabled:false, role:'user', data:defaultState() }, 1);
+    casa.data.homeExpenses=clone(profile.data.homeExpenses);
+    profile.data.homeExpenses=defaultState().homeExpenses;
+    return { version:'3.0-profile-permissions', activeProfileId:profile.id, profiles:[profile,casa], sharedData:profile.data, permissionAudit:[], migratedAt:new Date().toISOString() };
   }
   function mergeProfileFinancialData(profiles) {
     var result=defaultState();
@@ -412,25 +419,53 @@
     result.categoryColors=ensureCategoryColors(result.categories,result.categoryColors);
     return normalizeState(result);
   }
+  function ensureCasaAccess(profile,casa,readOnlyDefault){
+    if(!profile||!casa||profile.kind==='home')return;
+    var policy=root.RBPermissionService?root.RBPermissionService.normalizeModulePolicy(profile.permissions&&profile.permissions['home-expenses'],'individual'):(profile.permissions['home-expenses']||{});
+    policy.mode='shared';
+    policy.profileIds=Array.isArray(policy.profileIds)?policy.profileIds:[];
+    if(policy.profileIds.indexOf(casa.id)<0)policy.profileIds.push(casa.id);
+    policy.operations=policy.operations||{};policy.operations.view=true;
+    if(readOnlyDefault){['create','edit','delete','import','reconcile','export','administer'].forEach(function(operation){policy.operations[operation]=false;});}
+    profile.permissions['home-expenses']=policy;
+  }
+  function financialDataSignature(value){var data=normalizeState(value),keys=['entries','cards','cardTransactions','invoicePayments','storeCredits','bills','bankAccounts','bankTransactions','savingsBoxes','savingsMovements','investments','investmentMovements','loans','subscriptions','salaryRecords'];var selected={};keys.forEach(function(key){selected[key]=data[key];});selected.homeExpenses=data.homeExpenses;return JSON.stringify(selected);}
   function normalizeProfileStore(input) {
     var source = input && typeof input === 'object' ? input : {};
     var profiles = Array.isArray(source.profiles) ? source.profiles.map(normalizeProfile) : [];
     if (!profiles.length) return createProfileStoreFromLegacy(null);
+    var wasIsolated = String(source.version || '').indexOf('3.') === 0;
+    var administrator = profiles.find(function(profile){return isAdministrator(profile) && profile.kind!=='home';}) || profiles[0];
+    if(!wasIsolated && source.sharedData){
+      administrator.data=normalizeState(source.sharedData);
+      profiles.forEach(function(profile){
+        if(profile.id===administrator.id || profile.kind==='home')return;
+        var candidate=normalizeState(profile.data);
+        profile.data=financialDataSignature(candidate)===financialDataSignature(administrator.data)?defaultState():candidate;
+      });
+    }
+    var casa=profiles.find(function(profile){return profile.kind==='home'||normalizeText(profile.name)==='casa';});
+    if(!casa){casa=normalizeProfile({id:'profile-casa',name:'Casa',avatar:'initials',color:'#f4bf45',kind:'home',loginEnabled:false,role:'user',data:defaultState()},profiles.length);profiles.push(casa);}
+    casa.kind='home';casa.loginEnabled=false;casa.familyMember=false;
+    if(!wasIsolated){casa.data.homeExpenses=clone(administrator.data.homeExpenses);administrator.data.homeExpenses=defaultState().homeExpenses;}
+    profiles.forEach(function(profile){ensureCasaAccess(profile,casa,!wasIsolated&&!isAdministrator(profile));});
     var activeId = source.activeProfileId;
-    if (!profiles.some(function(profile){ return profile.id === activeId; })) activeId = profiles[0].id;
-    var sharedData=source.sharedData?normalizeState(source.sharedData):mergeProfileFinancialData(profiles);
-    return { version:'2.0-users', activeProfileId:activeId, profiles:profiles, sharedData:sharedData, migratedAt:source.migratedAt || new Date().toISOString(), updatedAt:source.updatedAt || new Date().toISOString() };
+    if (!profiles.some(function(profile){ return profile.id === activeId && profile.loginEnabled!==false; })) activeId = profiles.find(function(profile){return profile.loginEnabled!==false;}).id;
+    return { version:'3.0-profile-permissions', activeProfileId:activeId, profiles:profiles, sharedData:administrator.data, permissionAudit:Array.isArray(source.permissionAudit)?source.permissionAudit.slice(-2000):[], migratedAt:source.migratedAt || new Date().toISOString(), updatedAt:source.updatedAt || new Date().toISOString() };
   }
   function getActiveProfile() {
     if (!profileStore) return null;
     return profileStore.profiles.find(function(profile){ return profile.id === profileStore.activeProfileId; }) || profileStore.profiles[0] || null;
   }
   function isAdministrator(profile) { return !!(profile && profile.role === 'administrator'); }
-  function hasModulePermission(moduleId, permission) {
+  function getCasaProfile(){return profileStore&&profileStore.profiles.find(function(profile){return profile.kind==='home';});}
+  function activateCurrentProfileState(){var profile=getActiveProfile();state=profile?profile.data:defaultState();return state;}
+  function hasModulePermission(moduleId, permission, targetProfileId) {
     var profile = getActiveProfile();
-    if (!profile || isAdministrator(profile)) return true;
-    var modulePermissions = profile.permissions && profile.permissions[moduleId];
-    return !!(modulePermissions && modulePermissions[permission] !== false);
+    var target=profileStore&&profileStore.profiles.find(function(item){return item.id===(targetProfileId||profile&&profile.id);})||profile;
+    if(!profile||!target)return false;
+    if(root.RBPermissionService)return root.RBPermissionService.canAccess({actor:profile,target:target,moduleId:moduleId,operation:permission});
+    var modulePermissions=profile.permissions&&profile.permissions[moduleId];return !!(modulePermissions&&modulePermissions.operations&&modulePermissions.operations[permission]);
   }
   function saveProfileStore(touchUpdatedAt) {
     if (!profileStore || !root.localStorage) return;
@@ -473,12 +508,12 @@
       var raw = null;
       if (!profileRaw && !root.RBTenantStorage) raw = root.localStorage ? root.localStorage.getItem(STORE_KEY) : null;
       profileStore = profileRaw ? normalizeProfileStore(JSON.parse(profileRaw)) : createProfileStoreFromLegacy(raw ? JSON.parse(raw) : null);
-      state = profileStore.sharedData;
+      activateCurrentProfileState();
       if (!profileRaw) saveProfileStore();
       else { if(storageService && root.rbDesktop && root.rbDesktop.storage)saveProfileStore(); else syncDesktopBackupSnapshot(); }
     } catch (err) {
       profileStore = createProfileStoreFromLegacy(null);
-      state = profileStore.sharedData;
+      activateCurrentProfileState();
       if(storageService)storageService.failed=true;
       toast('Falha ao ler os dados locais. O original foi preservado. Restaure um backup.');
     }
@@ -487,9 +522,10 @@
     if (!state) return;
     updatePatrimonySnapshot();
     state.updatedAt = new Date().toISOString();
-    profileStore.sharedData = state;
     var profile = getActiveProfile();
-    if (profile) profile.updatedAt = state.updatedAt;
+    if (profile) { profile.data=state; profile.updatedAt = state.updatedAt; }
+    var administrator=profileStore.profiles.find(isAdministrator)||profileStore.profiles[0];
+    profileStore.sharedData=administrator.data;
     saveProfileStore();
   }
 
@@ -621,16 +657,16 @@
   function entryMatchesMonth(e, key) { return monthFromBR(e.date) === key; }
   function entriesForMonth(key) { return state.entries.filter(function(e){ return entryMatchesMonth(e, key); }); }
   function sharedEntriesForMonth(key) {
-    var active=getActiveProfile(), access=active && active.sharedAccess;
-    if(!access || !access.enabled)return [];
-    return profileStore.profiles.filter(function(profile){return profile.id!==active.id && access.profileIds.indexOf(profile.id)>=0;}).reduce(function(result,profile){
+    var active=getActiveProfile();
+    if(!active||!consolidatedView)return [];
+    return profileStore.profiles.filter(function(profile){return profile.id!==active.id&&hasModulePermission('entries','view',profile.id);}).reduce(function(result,profile){
       return result.concat((profile.data.entries||[]).filter(function(entry){return entryMatchesMonth(entry,key);}).map(function(entry){var copy=clone(entry);copy.sharedProfileId=profile.id;copy.sharedProfileName=profile.name;return copy;}));
     },[]);
   }
-  function sharedSourceProfiles() {
-    var active=getActiveProfile(), access=active && active.sharedAccess;
-    if(!access || !access.enabled || !access.profileIds.length) return [];
-    return profileStore.profiles.filter(function(profile){ return profile.id!==active.id && access.profileIds.indexOf(profile.id)>=0; });
+  function sharedSourceProfiles(moduleId) {
+    var active=getActiveProfile();
+    if(!active||!consolidatedView)return [];
+    return profileStore.profiles.filter(function(profile){return profile.id!==active.id&&hasModulePermission(moduleId||activeScreen,'view',profile.id);});
   }
   function sum(list, fn) { return list.reduce(function(acc, item){ return acc + fn(item); }, 0); }
   function roundMoney(value) { return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100; }
@@ -1110,7 +1146,7 @@
     saveState();
     profileStore.activeProfileId = id;
     setAuthenticatedProfile(id);
-    state = profileStore.sharedData;
+    activateCurrentProfileState();
     if (!hasModulePermission(activeScreen, 'view')) {
       var firstAllowed = screens.find(function(screen){ return hasModulePermission(screen.id, 'view'); });
       activeScreen = firstAllowed ? firstAllowed.id : 'dashboard';
@@ -1161,14 +1197,23 @@
     };
   }
   function openLoginScreen() {
-    profileSelectionRequired = true;
-    profileUnlockRequired = true;
-    var active=getActiveProfile() || profileStore.profiles[0];
-    var options=profileStore.profiles.map(function(profile){return '<option value="'+profile.id+'" '+(active&&profile.id===active.id?'selected':'')+'>'+escapeHtml(profile.name)+'</option>';}).join('');
+    // Perfis são dados financeiros, não identidades de autenticação. A sessão
+    // já foi validada por e-mail e senha no portal /gestao.
+    profileSelectionRequired = false;
+    profileUnlockRequired = false;
+    var initialProfile=getActiveProfile() || profileStore.profiles.find(function(profile){return profile.loginEnabled!==false&&profile.active!==false;});
+    if(initialProfile){completeProfileSwitch(initialProfile.id);return;}
+    render();
+    return;
+    /* legacy profile-PIN flow retained below only for compatibility while old
+       local backups are read; it is unreachable from the web application. */
+    var loginProfiles=profileStore.profiles.filter(function(profile){return profile.loginEnabled!==false&&profile.active!==false;});
+    var active=getActiveProfile() || loginProfiles[0];
+    var options=loginProfiles.map(function(profile){return '<option value="'+profile.id+'" '+(active&&profile.id===active.id?'selected':'')+'>'+escapeHtml(profile.name)+'</option>';}).join('');
     $('modal-root').innerHTML='<div class="modal-backdrop profile-login-backdrop"><main class="profile-login-screen"><section class="profile-login-brand"><img src="/brand/rb-symbol.png" alt="RB Gestão Financeira" class="profile-login-logo"><span class="login-security-pill">● Acesso seguro</span><div class="login-brand-copy"><p>CONTROLE FINANCEIRO PESSOAL</p><h1>Suas finanças.<br><em>No seu controle.</em></h1><span>Acesse seu perfil com segurança para acompanhar todos os seus lançamentos.</span></div><div class="login-brand-footer">🔒 Seus dados permanecem protegidos</div></section><section class="profile-login-panel"><div class="profile-login-heading"><span>Bem-vindo de volta</span><h2>Acesse sua conta</h2><p>Escolha o perfil e confirme sua identidade.</p></div><form id="profile-login-form"><div class="field login-user-field"><label for="profileLoginUser">Perfil de usuário</label><div class="login-profile-control"><div id="profile-login-avatar"></div><select class="select" id="profileLoginUser" name="profileLoginUser">'+options+'</select><span class="login-select-arrow">⌄</span></div></div><div class="biometric-login-block" hidden><button type="button" class="biometric-login-btn" id="profile-biometric-login"><span class="biometric-icon">◎</span><span><strong>Entrar com biometria</strong><small>Use a impressão digital cadastrada no celular</small></span></button><div class="auth-divider"><span>ou entre com seu PIN</span></div></div><div class="field"><label for="profileLoginPassword">PIN de acesso</label><div class="login-pin-wrap"><span>••</span><input class="input profile-pin-input" id="profileLoginPassword" name="profileLoginPassword" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="current-password" aria-describedby="profile-login-help" placeholder="Digite seu PIN"></div><small id="profile-login-help">Perfis sem senha podem entrar deixando o campo vazio.</small></div><p class="form-error" id="profile-login-error" hidden>Usuário ou senha incorretos.</p><button type="submit" class="primary-btn profile-login-submit">Entrar no RB Gestão <span>→</span></button></form><footer>RB Gestão Financeira · Ambiente protegido</footer></section></main></div>';
     var select=$('profileLoginUser'), input=$('profileLoginPassword'), avatar=$('profile-login-avatar'), biometricButton=$('profile-biometric-login'), loginError=$('profile-login-error');
     var profileChooser=document.createElement('div');profileChooser.className='login-profile-cards';profileChooser.setAttribute('role','listbox');
-    profileChooser.innerHTML=profileStore.profiles.map(function(profile){var created=new Date(profile.createdAt),createdLabel=isNaN(created.getTime())?'':' · criado em '+created.toLocaleDateString('pt-BR');return '<button type="button" class="login-profile-card" data-login-profile-id="'+profile.id+'" role="option">'+profileAvatarHtml(profile,'profile-avatar-login')+'<span class="login-profile-card-copy"><strong>'+escapeHtml(profile.name)+(profile.passwordHash?' <b title="Perfil protegido">🔒</b>':'')+'</strong><small>'+profileRecordCount(profile)+' registro(s) disponíveis'+createdLabel+'</small></span><i>✓</i></button>';}).join('');
+    profileChooser.innerHTML=loginProfiles.map(function(profile){var created=new Date(profile.createdAt),createdLabel=isNaN(created.getTime())?'':' · criado em '+created.toLocaleDateString('pt-BR');return '<button type="button" class="login-profile-card" data-login-profile-id="'+profile.id+'" role="option">'+profileAvatarHtml(profile,'profile-avatar-login')+'<span class="login-profile-card-copy"><strong>'+escapeHtml(profile.name)+(profile.passwordHash?' <b title="Perfil protegido">🔒</b>':'')+'</strong><small>'+profileRecordCount(profile)+' registro(s) próprios'+createdLabel+'</small></span><i>✓</i></button>';}).join('');
     select.closest('.login-profile-control').hidden=true;select.closest('.login-user-field').appendChild(profileChooser);
     function selectedProfile(){return profileStore.profiles.find(function(profile){return profile.id===select.value;});}
     function finishLogin(profile){profileUnlockRequired=false;profileSelectionRequired=false;completeProfileLogin(profile.id);}
@@ -1222,24 +1267,19 @@
   function switchProfile(id) {
     if (!profileStore) return;
     var profile = profileStore.profiles.find(function(item){ return item.id === id; });
-    if (!profile) return;
+    if (!profile || profile.loginEnabled===false || profile.active===false) return toast('Este é um perfil financeiro e não um usuário de acesso.');
     if (profile.id === profileStore.activeProfileId && !profileSelectionRequired) return closeModal();
-    requestProfileUnlock(profile, function(){ completeProfileSwitch(id); }, !profileSelectionRequired);
+    completeProfileSwitch(id);
   }
   function lockActiveProfileOnStart() {
-    var sessionId='';
-    try { sessionId=root.sessionStorage ? String(root.sessionStorage.getItem(LOGIN_SESSION_KEY)||'') : ''; } catch (_) {}
-    var profile=profileStore && profileStore.profiles.find(function(item){return item.id===sessionId;});
-    if(profile){
-      profileStore.activeProfileId=profile.id;
-      state=profileStore.sharedData;
-      unlockedProfiles[profile.id]=true;
-      profileSelectionRequired=false;
-      profileUnlockRequired=false;
-      render();
-      return;
-    }
-    openLoginScreen();
+    var profile=getActiveProfile() || (profileStore&&profileStore.profiles.find(function(item){return item.loginEnabled!==false&&item.active!==false;}));
+    if(!profile)return;
+    profileStore.activeProfileId=profile.id;
+    setAuthenticatedProfile(profile.id);
+    activateCurrentProfileState();
+    profileSelectionRequired=false;
+    profileUnlockRequired=false;
+    render();
   }
   function renderNav() {
     var query = normalizeText(navSearchText);
@@ -1556,8 +1596,9 @@
     }).join('') : '<div class="item"><span class="muted">Nenhuma parcela em aberto cadastrada.</span></div>';
     var recent = sortRecords(allMovements, 'date-desc', { date:function(item){ return parseDateBR(item.date); }, name:function(item){ return item.title; } }).slice(0,5);
     var recentHtml = recent.length ? recent.map(renderRecentMovement).join('') : empty('↔','Nenhuma movimentação recente','Os lançamentos aparecerão aqui.');
-    var sharedDashboardHtml = '';
-    return ''+
+    var ownDashboardEntries=entriesForMonth(selectedMonth),sharedDashboardEntries=sharedEntriesForMonth(selectedMonth),consolidatedEntries=ownDashboardEntries.concat(sharedDashboardEntries),sharedIncome=sum(sharedDashboardEntries.filter(function(entry){return entry.type==='Receita';}),function(entry){return Number(entry.amount||0);}),sharedExpense=sum(sharedDashboardEntries.filter(function(entry){return entry.type!=='Receita';}),function(entry){return Number(entry.amount||0);}),consolidatedIncome=sum(consolidatedEntries.filter(function(entry){return entry.type==='Receita';}),function(entry){return Number(entry.amount||0);}),consolidatedExpense=sum(consolidatedEntries.filter(function(entry){return entry.type!=='Receita';}),function(entry){return Number(entry.amount||0);});
+    var sharedDashboardHtml = consolidatedView?'<section class="card consolidated-summary-card"><div class="card-header"><div><div class="card-title">Visão consolidada autorizada</div><div class="card-subtitle">Inclui o perfil atual e somente os perfis liberados, mantendo a origem de cada lançamento e sem duplicação.</div></div><span class="pill green">'+sharedSourceProfiles('entries').length+' compartilhado(s)</span></div><div class="grid grid-4">'+metricCard('Lançamentos consolidados',String(consolidatedEntries.length),'muted')+metricCard('Receitas consolidadas',money(consolidatedIncome),'green')+metricCard('Despesas consolidadas',money(consolidatedExpense),'red')+metricCard('Saldo consolidado',money(consolidatedIncome-consolidatedExpense),consolidatedIncome>=consolidatedExpense?'green':'red')+'</div>'+(sharedDashboardEntries.length?'<p class="form-note">Parcela compartilhada: '+money(sharedIncome)+' em receitas e '+money(sharedExpense)+' em despesas.</p>':'<p class="form-note">Nenhum outro perfil foi autorizado para Transações.</p>')+'</section>':'';
+    return '<div class="toolbar consolidated-toolbar"><div class="toolbar-left"><button class="secondary-btn '+(consolidatedView?'is-active':'')+'" data-action="toggle-consolidated-view">'+(consolidatedView?'✓ Visão consolidada':'Ativar visão consolidada')+'</button></div></div>'+
       '<section class="financial-vision card"><div class="card-header"><div><div class="card-title">Resumo patrimonial</div><div class="card-subtitle">Contas, reservas e investimentos sem duplicidade</div></div><div class="row"><button class="secondary-btn" data-screen="accounts">Ver contas</button><button class="secondary-btn" data-screen="investments">Ver investimentos</button></div></div><div class="financial-vision-grid patrimony-grid"><div><span>Patrimônio total</span><strong class="'+(patrimony.total<0?'red':'green')+'">'+moneyFromCents(patrimony.total)+'</strong><small>Contas + investimentos + outros ativos</small></div><div><span>Disponível</span><strong>'+moneyFromCents(patrimony.available)+'</strong><small>Saldo bancário menos reservas</small></div><div><span>Reservado</span><strong class="yellow">'+moneyFromCents(patrimony.reserved)+'</strong><small>Já incluído no saldo das contas</small></div><div><span>Investido</span><strong class="green">'+moneyFromCents(patrimony.invested)+'</strong><small>Valor atual da carteira</small></div><div><span>Outros ativos</span><strong>'+moneyFromCents(patrimony.other)+'</strong><small>Ativos fora de contas e investimentos</small></div><div><span>Dívidas</span><strong class="red">'+moneyFromCents(patrimony.debts)+'</strong><small>Passivos em aberto</small></div><div><span>Patrimônio líquido</span><strong class="'+(patrimony.net>=0?'green':'red')+'">'+moneyFromCents(patrimony.net)+'</strong><small>Ativos − passivos</small></div></div></section>'+
       '<div class="grid grid-5">' +
         metricCard('Saldo previsto', money(d.expectedBalance), d.expectedBalance >= 0 ? 'green' : 'red', 'Salário + receitas − despesas do mês') +
@@ -1629,8 +1670,8 @@
       amount:function(entry){ return Number(entry.amount || 0); },
       category:function(entry){ return entry.category; }
     });
-    var sharedList=[];
-    return '<div class="toolbar"><div class="toolbar-left"><input class="search" id="search-box" placeholder="Pesquisar transação..." value="' + escapeHtml(searchText) + '"></div><div class="toolbar-right"><button class="secondary-btn" data-action="open-module-report" data-report-module="entries">Relatório PDF</button><button class="primary-btn" data-action="new-entry">+ Nova transação</button></div></div>'+ filterBar(
+    var sharedList=sharedEntriesForMonth(selectedMonth).filter(function(e){var q=normalizeText(searchText);return(!q||normalizeText(e.title+' '+e.category+' '+e.notes+' '+e.sharedProfileName).indexOf(q)>=0)&&(options.type==='Todos'||e.type===options.type)&&(options.status==='Todos'||e.status===options.status)&&(options.category==='Todos'||e.category===options.category);});
+    return '<div class="toolbar"><div class="toolbar-left"><input class="search" id="search-box" placeholder="Pesquisar transação..." value="' + escapeHtml(searchText) + '"><button class="secondary-btn '+(consolidatedView?'is-active':'')+'" data-action="toggle-consolidated-view">'+(consolidatedView?'✓ Consolidada':'Visão consolidada')+'</button></div><div class="toolbar-right"><button class="secondary-btn" data-action="open-module-report" data-report-module="entries">Relatório PDF</button><button class="primary-btn" data-action="new-entry">+ Nova transação</button></div></div>'+ filterBar(
       filterSelect('entries-type-filter','Tipo',[{value:'Todos',label:'Receitas e despesas'},{value:'Receita',label:'Receitas'},{value:'Despesa',label:'Despesas'}],options.type) +
       filterSelect('entries-status-filter','Situação',[{value:'Todos',label:'Todas'},{value:'Previsto',label:'Previstas'},{value:'Pago',label:'Pagas'}],options.status) +
       filterSelect('entries-category-filter','Categoria',entryCategoryChoices,options.category) +
@@ -1821,15 +1862,16 @@
     var title=moduleNames[moduleId] || 'Relatório';
     if(moduleId==='institutions')title='Relatório de instituições';
     var d=dashboard(selectedMonth), movements=monthlyMovements(selectedMonth), cardTransactions=state.cardTransactions.filter(function(t){return cardTransactionIsBilledIn(t,selectedMonth);}), cards=cardSummary(state.cards,selectedMonth,cardTransactions), salary=salaryTotals(selectedMonth), loanStats=loanPortfolioStats(state.loans), body='', kpis=[];
-    var entryRows=entriesForMonth(selectedMonth).map(function(item){return [escapeHtml(item.title),escapeHtml(item.category),escapeHtml(item.date),escapeHtml(item.status),'<strong class="'+(item.type==='Receita'?'green':'red')+'">'+(item.type==='Receita'?'+ ':'− ')+money(item.amount)+'</strong>'];});
+    var reportEntries=entriesForMonth(selectedMonth).map(function(item){var copy=clone(item);copy.sharedProfileName=getActiveProfile().name;return copy;}).concat(sharedEntriesForMonth(selectedMonth));
+    var entryRows=reportEntries.map(function(item){return [escapeHtml(item.title),escapeHtml(item.sharedProfileName),escapeHtml(item.category),escapeHtml(item.date),escapeHtml(item.status),'<strong class="'+(item.type==='Receita'?'green':'red')+'">'+(item.type==='Receita'?'+ ':'− ')+money(item.amount)+'</strong>'];});
     if(moduleId==='dashboard') {
       kpis=[['Saldo previsto',money(d.expectedBalance),d.expectedBalance>=0?'green':'red'],['Salário líquido',money(d.salaryNet),'green'],['Entradas previstas',money(d.expectedIncome),'green'],['Receitas + salário',money(d.totalIncome),d.totalIncome>=0?'green':'red'],['Saídas previstas',money(d.expectedExpense),'red']];
       body=reportSection('Resumo por módulo','Valores da competência selecionada.', '<div class="module-report-summary">'+[['Salário',money(d.salaryNet),'green'],['Transações',money(d.expectedIncome-d.expectedExpense),d.expectedIncome>=d.expectedExpense?'green':'red'],['Cartões - faturas',money(cards.invoiceTotal),'yellow'],['Empréstimos - saldo pendente',money(loanStats.pending),'red'],['Assinaturas do mês',money(d.subscriptionsDue),'yellow'],['Categorias cadastradas',String(Object.keys(state.categories).reduce(function(total,key){return total+(state.categories[key]||[]).length;},0)),'muted']].map(function(item){return '<div><span>'+item[0]+'</span><strong class="'+item[2]+'">'+item[1]+'</strong></div>';}).join('')+'</div>')+
         reportSection('Movimentações da competência','Salário, transações, empréstimos e assinaturas; cartões ficam somente no resumo informativo.',reportTable(['Descrição','Origem','Data','Situação','Valor'],movements.map(function(item){return [escapeHtml(item.title),escapeHtml(item.module),escapeHtml(item.date),escapeHtml(item.status),'<strong class="'+(item.type==='Receita'?'green':'red')+'">'+(item.type==='Receita'?'+ ':'− ')+money(item.amount)+'</strong>'];})))+
         reportSection('Cartões','Totais informativos, fora do cálculo do saldo previsto.',reportTable(['Cartão','Limite total','Fatura','Disponível'],state.cards.map(function(card){return [escapeHtml(card.name),money(card.limit),money(cardInvoiceTotal(card.id,selectedMonth)),'<strong class="'+(cardAvailableLimit(card,selectedMonth)>=0?'green':'red')+'">'+money(cardAvailableLimit(card,selectedMonth))+'</strong>'];})));
     } else if(moduleId==='entries') {
-      kpis=[['Receitas',money(sum(entriesForMonth(selectedMonth).filter(function(item){return item.type==='Receita';}),function(item){return item.amount;})),'green'],['Despesas',money(sum(entriesForMonth(selectedMonth).filter(function(item){return item.type==='Despesa';}),function(item){return item.amount;})),'red'],['Lançamentos',String(entriesForMonth(selectedMonth).length),'muted']];
-      body=reportSection('Transações','Receitas e despesas registradas na competência.',reportTable(['Descrição','Categoria','Data','Situação','Valor'],entryRows));
+      kpis=[['Receitas',money(sum(reportEntries.filter(function(item){return item.type==='Receita';}),function(item){return item.amount;})),'green'],['Despesas',money(sum(reportEntries.filter(function(item){return item.type==='Despesa';}),function(item){return item.amount;})),'red'],['Lançamentos',String(reportEntries.length),'muted']];
+      body=reportSection('Transações',consolidatedView?'Perfil atual e perfis explicitamente autorizados, sem duplicação.':'Somente dados do perfil atual.',reportTable(['Descrição','Perfil de origem','Categoria','Data','Situação','Valor'],entryRows));
     } else if(moduleId==='accounts') {
       var banking=bankingSummary(),bankTransactions=state.bankTransactions.filter(function(item){return monthFromBR(item.transactionDate)===selectedMonth;}).sort(function(a,b){return parseDateBR(a.transactionDate)-parseDateBR(b.transactionDate);});
       var savedReport=savingsSummary();kpis=[['Saldo bancário',moneyFromCents(banking.balance),banking.balance>=0?'green':'red'],['Dinheiro guardado',moneyFromCents(savedReport.total),'yellow'],['Disponível',moneyFromCents(banking.balance-savedReport.total),banking.balance-savedReport.total>=0?'green':'red'],['Contas ativas',String(banking.accounts.length),'muted']];
@@ -1962,9 +2004,11 @@
     return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="categories">Relatório PDF</button></div></div>' + filterBar(filterSelect('categories-module-filter','Grupo de categorias',moduleChoices,viewOptions.categories.module) + filterSelect('categories-sort','Ordenar categorias',[{value:'name-asc',label:'Nome: A–Z'},{value:'name-desc',label:'Nome: Z–A'}],viewOptions.categories.sort)) + '<div class="grid grid-2">' + html + '</div>';
   }
 
-  function homeExpensesData() { return state.homeExpenses; }
+  function homeExpensesData() { var casa=getCasaProfile();return casa?casa.data.homeExpenses:state.homeExpenses; }
   function homeResident(id) { return homeExpensesData().residents.find(function(item){ return item.id === id; }); }
   function homeCan(action) {
+    var casa=getCasaProfile();
+    if(casa&&!hasModulePermission('home-expenses',action,casa.id))return false;
     var current = homeResident(homeExpensesData().currentResidentId);
     return !current || !current.permissions || current.permissions[action] !== false;
   }
@@ -2100,26 +2144,48 @@
 
   function renderProfilePermissionsSettings() {
     if (!isAdministrator(getActiveProfile())) return '';
-    var target = profileStore.profiles.find(function(profile){ return profile.id === permissionsProfileId; }) || profileStore.profiles.find(function(profile){ return !isAdministrator(profile); }) || profileStore.profiles[0];
+    var users=profileStore.profiles.filter(function(profile){return profile.loginEnabled!==false;});
+    var target = users.find(function(profile){ return profile.id === permissionsProfileId; }) || users.find(function(profile){ return !isAdministrator(profile); }) || users[0];
     permissionsProfileId = target.id;
-    var options = profileStore.profiles.map(function(profile){ return '<option value="'+profile.id+'" '+(profile.id===target.id?'selected':'')+'>'+escapeHtml(profile.name)+(isAdministrator(profile)?' — Administrador':' — Usuário')+'</option>'; }).join('');
-    var locked = isAdministrator(target);
+    var options = users.map(function(profile){ return '<option value="'+profile.id+'" '+(profile.id===target.id?'selected':'')+'>'+escapeHtml(profile.name)+(isAdministrator(profile)?' — Administrador':' — Usuário')+'</option>'; }).join('');
+    var copyOptions=users.filter(function(profile){return profile.id!==target.id;}).map(function(profile){return '<option value="'+profile.id+'">'+escapeHtml(profile.name)+'</option>';}).join('');
+    var operationLabels={view:'Visualizar',create:'Criar',edit:'Editar',delete:'Excluir',import:'Importar',reconcile:'Conciliar',export:'Exportar',administer:'Administrar'};
+    var modeLabels={none:'Sem acesso',individual:'Individual',shared:'Compartilhado'};
     var cards = screens.map(function(screen){
-      var permission = target.permissions[screen.id] || {view:true,create:true,edit:true};
-      return '<article class="permission-module-card"><div class="permission-module-heading"><span class="nav-icon">'+screen.icon+'</span><strong>'+escapeHtml(screen.title)+'</strong></div><label class="permission-check"><input type="checkbox" data-permission-module="'+screen.id+'" data-permission-level="view" '+(permission.view?'checked':'')+' '+(locked?'disabled':'')+'> Visualizar informações</label><label class="permission-check"><input type="checkbox" data-permission-module="'+screen.id+'" data-permission-level="create" '+(permission.create?'checked':'')+' '+(locked?'disabled':'')+'> Incluir informações</label><label class="permission-check"><input type="checkbox" data-permission-module="'+screen.id+'" data-permission-level="edit" '+(permission.edit?'checked':'')+' '+(locked?'disabled':'')+'> Editar, excluir e alterar status</label></article>';
+      var permission = root.RBPermissionService.normalizeModulePolicy(target.permissions[screen.id],'individual');
+      var houseRequired=screen.id==='home-expenses'&&target.active!==false&&target.familyMember!==false;
+      var profiles=profileStore.profiles.filter(function(profile){return profile.id!==target.id&&profile.active!==false;});
+      var profileChoices=profiles.map(function(profile){var mandatory=houseRequired&&profile.kind==='home';return '<label class="permission-profile-choice '+(mandatory?'is-required':'')+'"><input type="checkbox" data-permission-profile="'+screen.id+'" value="'+profile.id+'" '+(permission.profileIds.indexOf(profile.id)>=0||mandatory?'checked':'')+' '+(mandatory?'disabled':'')+'><span>'+profileAvatarHtml(profile,'profile-avatar-mini')+'<b>'+escapeHtml(profile.name)+'</b><small>'+(profile.kind==='home'?'Perfil Casa':(isAdministrator(profile)?'Administrador':'Perfil pessoal'))+'</small></span></label>';}).join('');
+      var operations=root.RBPermissionService.OPERATIONS.map(function(operation){var required=houseRequired&&operation==='view';return '<label class="permission-operation"><input type="checkbox" data-permission-operation="'+screen.id+'" value="'+operation+'" '+(permission.operations[operation]||required?'checked':'')+' '+(required?'disabled':'')+'> '+operationLabels[operation]+'</label>';}).join('');
+      var summary=permission.mode==='none'?'Módulo bloqueado':permission.mode==='individual'?'Somente dados próprios':'Dados próprios + '+permission.profileIds.length+' perfil(is) autorizado(s)';
+      return '<article class="permission-module-card" data-permission-card="'+screen.id+'"><div class="permission-module-heading"><span class="nav-icon">'+screen.icon+'</span><span><strong>'+escapeHtml(screen.title)+'</strong><small>'+escapeHtml(screen.subtitle||'')+'</small></span><span class="permission-effective-summary">'+escapeHtml(summary)+'</span></div><div class="permission-mode-row">'+Object.keys(modeLabels).map(function(mode){var disabled=houseRequired&&mode!=='shared';return '<label class="permission-mode '+(permission.mode===mode?'selected':'')+'"><input type="radio" name="permission-mode-'+screen.id+'" data-permission-mode="'+screen.id+'" value="'+mode+'" '+(permission.mode===mode?'checked':'')+' '+(disabled?'disabled':'')+'><span>'+modeLabels[mode]+'</span></label>';}).join('')+'</div><div class="permission-shared-profiles" '+(permission.mode==='shared'?'':'hidden')+'><strong>Perfis financeiros autorizados</strong><p>O próprio perfil já está incluído. Marque somente quem poderá ser consultado.</p><div class="permission-profile-grid">'+profileChoices+'</div></div><div class="permission-operations"><strong>Operações permitidas</strong><div>'+operations+'</div></div>'+(houseRequired?'<div class="permission-house-rule">🏠 A visualização das despesas da Casa é obrigatória enquanto este usuário for membro ativo.</div>':'')+'</article>';
     }).join('');
-    return '<section class="card settings-section permissions-settings-card"><div class="settings-heading"><div><span class="settings-kicker">CONTROLE DE ACESSO</span><div class="card-title">Perfis e permissões</div><p class="card-subtitle">Todos usam os mesmos dados. Defina apenas o que cada usuário pode visualizar, incluir ou editar em cada módulo.</p></div><span class="settings-icon">🔐</span></div><div class="permissions-toolbar"><select class="select" id="permissions-profile-select">'+options+'</select><button class="lime-btn" data-action="save-profile-permissions" '+(locked?'disabled':'')+'>Salvar permissões</button><button class="secondary-btn" data-action="new-profile">+ Adicionar perfil</button></div>'+(locked?'<div class="permission-admin-note">O administrador possui acesso total e suas permissões não podem ser removidas.</div>':'')+'<div class="permissions-grid">'+cards+'</div></section>';
+    return '<section class="card settings-section permissions-settings-card"><div class="settings-heading"><div><span class="settings-kicker">USUÁRIOS E COMPARTILHAMENTO</span><div class="card-title">Permissões por módulo e perfil</div><p class="card-subtitle">Cada usuário mantém seus próprios dados. O modo compartilhado libera apenas os perfis financeiros marcados abaixo.</p></div><span class="settings-icon">🔐</span></div><div class="permissions-toolbar"><label><span>Configurar usuário</span><select class="select" id="permissions-profile-select">'+options+'</select></label><button class="lime-btn" data-action="save-profile-permissions">Salvar alterações</button><button class="secondary-btn" data-action="new-profile">+ Adicionar usuário</button></div><div class="permission-copy-panel"><div><strong>Copiar configuração</strong><small>Revise o destino antes de salvar: a cópia pode ampliar o acesso a dados particulares.</small></div><select class="select" id="permissions-copy-source" '+(!copyOptions?'disabled':'')+'><option value="">Escolha a origem</option>'+copyOptions+'</select><button class="secondary-btn" data-action="copy-profile-permissions" '+(!copyOptions?'disabled':'')+'>Copiar para '+escapeHtml(target.name)+'</button></div><div class="permission-privacy-warning">⚠ Compartilhamento nunca é global: cada módulo exige modo Compartilhado e seleção explícita dos perfis autorizados.</div><div class="permissions-grid">'+cards+'</div></section>';
   }
   function saveProfilePermissions() {
     if (!isAdministrator(getActiveProfile())) return toast('Somente o administrador pode alterar permissões.');
     var target = profileStore.profiles.find(function(profile){ return profile.id === permissionsProfileId; });
-    if (!target || isAdministrator(target)) return toast('As permissões do administrador são fixas.');
-    var permissions = defaultProfilePermissions();
-    Array.prototype.slice.call(document.querySelectorAll('[data-permission-module]')).forEach(function(input){
-      var moduleId=input.getAttribute('data-permission-module'), level=input.getAttribute('data-permission-level');
-      if (permissions[moduleId] && level) permissions[moduleId][level]=input.checked;
+    if (!target) return toast('Selecione um usuário.');
+    var previous=clone(target.permissions), permissions=defaultProfilePermissions(),casa=getCasaProfile();
+    screens.forEach(function(screen){
+      var modeInput=document.querySelector('[data-permission-mode="'+screen.id+'"]:checked'),mode=modeInput?modeInput.value:'none';
+      var profileIds=Array.prototype.slice.call(document.querySelectorAll('[data-permission-profile="'+screen.id+'"]:checked')).map(function(input){return input.value;});
+      var operations={};root.RBPermissionService.OPERATIONS.forEach(function(operation){var input=document.querySelector('[data-permission-operation="'+screen.id+'"][value="'+operation+'"]');operations[operation]=!!(input&&input.checked);});
+      if(screen.id==='home-expenses'&&target.active!==false&&target.familyMember!==false){mode='shared';operations.view=true;if(casa&&profileIds.indexOf(casa.id)<0)profileIds.push(casa.id);}
+      if(screen.id==='settings'&&isAdministrator(target)){if(mode==='none')mode='individual';operations.view=true;operations.administer=true;}
+      permissions[screen.id]=root.RBPermissionService.normalizeModulePolicy({mode:mode,profileIds:profileIds,operations:operations},'individual');
     });
-    target.permissions=permissions; target.updatedAt=new Date().toISOString(); saveProfileStore(); render(); toast('Permissões de '+target.name+' salvas.');
+    target.permissions=permissions; target.updatedAt=new Date().toISOString();
+    profileStore.permissionAudit=Array.isArray(profileStore.permissionAudit)?profileStore.permissionAudit:[];
+    profileStore.permissionAudit.push({id:uid(),actorProfileId:getActiveProfile().id,targetProfileId:target.id,action:'permissions.updated',before:previous,after:clone(permissions),createdAt:new Date().toISOString()});
+    if(profileStore.permissionAudit.length>2000)profileStore.permissionAudit=profileStore.permissionAudit.slice(-2000);
+    saveProfileStore(); render(); toast('Permissões de '+target.name+' salvas e registradas na auditoria.');
+  }
+  function copyProfilePermissions(){
+    if(!isAdministrator(getActiveProfile()))return toast('Somente o administrador pode copiar permissões.');
+    var sourceId=String(($('permissions-copy-source')||{}).value||''),source=profileStore.profiles.find(function(profile){return profile.id===sourceId;}),target=profileStore.profiles.find(function(profile){return profile.id===permissionsProfileId;});
+    if(!source||!target||source.id===target.id)return toast('Escolha um perfil de origem diferente.');
+    confirmAction('Copiar permissões','A configuração de '+source.name+' substituirá a de '+target.name+'. Revise os acessos compartilhados antes de salvar.',function(){target.permissions=normalizeProfilePermissions(clone(source.permissions));ensureCasaAccess(target,getCasaProfile(),false);profileStore.permissionAudit=Array.isArray(profileStore.permissionAudit)?profileStore.permissionAudit:[];profileStore.permissionAudit.push({id:uid(),actorProfileId:getActiveProfile().id,targetProfileId:target.id,sourceProfileId:source.id,action:'permissions.copied',createdAt:new Date().toISOString()});saveProfileStore();render();toast('Configuração copiada. Revise e salve as permissões.');});
   }
   function applyRemoteAccessStatus(status) {
     remoteAccessStatus=Object.assign({},remoteAccessStatus,status||{});
@@ -2189,20 +2255,32 @@
 
   // Each tab owns its DOM. No positional CSS selectors or hidden sibling panels.
   function renderSettings() {
-    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', registrations:'Cadastros' };
+    var tabs = { system:'Sistema', appearance:'Aparência', backup:'Backup', sharing:'Usuários e Compartilhamento', environment:'Homologação' };
+    if(settingsTab==='registrations')settingsTab='sharing';
     if (!Object.prototype.hasOwnProperty.call(tabs, settingsTab)) settingsTab = 'system';
     var panel = '';
     switch (settingsTab) {
       case 'system': panel = renderUpdateSettings() + renderRemoteAccessSettings(); break;
       case 'appearance': panel = renderAppearanceSettings(); break;
       case 'backup': panel = renderBackupSettings(); break;
-      case 'registrations': panel = renderProfilePermissionsSettings() || '<section class="card settings-section permissions-settings-card"><h2>Perfis e permissões</h2><p>Somente o administrador pode gerenciar os perfis e as permissões.</p></section>'; break;
+      case 'sharing': panel = renderProfilePermissionsSettings() || '<section class="card settings-section permissions-settings-card"><h2>Usuários e Compartilhamento</h2><p>Somente o administrador pode gerenciar os perfis e as permissões.</p></section>'; break;
+      case 'environment': panel = renderEnvironmentSettings(); break;
     }
     var tabsHtml = Object.keys(tabs).map(function(id) {
       return '<button type="button" role="tab" id="settings-tab-'+id+'" aria-controls="settings-panel" aria-selected="'+(settingsTab===id)+'" class="settings-tab '+(settingsTab===id?'active':'')+'" data-action="settings-tab" data-tab="'+id+'">'+tabs[id]+'</button>';
     }).join('');
     var mobileLayout = root.innerWidth <= 760 ? ' style="position:relative;left:-248px;width:calc(100vw - 32px);max-width:none"' : '';
     return '<div id="settings-page" class="settings-page"'+mobileLayout+'><div class="settings-container"><nav class="settings-tabs" role="tablist" aria-label="Configurações">'+tabsHtml+'</nav><div id="settings-panel" class="settings-content" role="tabpanel" aria-labelledby="settings-tab-'+settingsTab+'">'+panel+'</div></div></div>';
+  }
+
+  function renderEnvironmentSettings() {
+    var hostname=String((root.location&&root.location.hostname)||'').toLowerCase();
+    var staging=hostname.indexOf('rbfinanceirosite-api-staging.')>=0;
+    var target=staging?'https://rbfinanceirosite-api.rbgestao.workers.dev/gestao':'https://rbfinanceirosite-api-staging.rbgestao.workers.dev/gestao';
+    var targetLabel=staging?'Abrir produção':'Abrir homologação';
+    var current=staging?'Homologação':'Produção';
+    var copy=staging?'Você está em um ambiente isolado para validar mudanças. Cadastros, dados financeiros, dispositivos e sessões usados aqui não alcançam a produção.':'A produção atende as contas reais. Use a homologação para validar cada atualização antes de publicar para os clientes.';
+    return '<section class="card settings-section environment-settings-card"><div class="settings-heading"><div><span class="settings-kicker">AMBIENTE DO RB GESTÃO</span><div class="card-title">'+current+'</div><p class="card-subtitle">'+copy+'</p></div><span class="settings-icon" aria-hidden="true">'+(staging?'🧪':'🛡️')+'</span></div><div class="environment-status '+(staging?'is-staging':'is-production')+'"><strong>'+current+'</strong><span>'+escapeHtml(hostname)+'</span></div><div class="row wrap settings-actions"><a class="secondary-btn" href="'+target+'" target="_top" rel="noopener">'+targetLabel+'</a></div><p class="form-note">A homologação usa infraestrutura e banco de dados próprios. Os backups e os dados da produção não são alterados por testes.</p></section>';
   }
 
   function renderUpdateSettings() {
@@ -2263,21 +2341,22 @@
   function closeModal() { if (profileUnlockRequired || profileSelectionRequired) return; $('modal-root').innerHTML = ''; }
 
   function profileRecordCount(profile) {
-    var data = normalizeState(profileStore && profileStore.sharedData || state);
-    return data.entries.length + data.cards.length + data.cardTransactions.length + data.invoicePayments.length + data.storeCredits.length + data.bills.length + data.financialInstitutions.length + data.bankAccounts.length + data.bankTransactions.length + data.savingsBoxes.length + data.savingsMovements.length + data.investments.length + data.investmentMovements.length + data.loans.length + data.subscriptions.length + data.salaryRecords.length + data.homeExpenses.residents.length + data.homeExpenses.bills.length + data.homeExpenses.residentDebts.length;
+    var data = normalizeState(profile && profile.data || defaultState());
+    return data.entries.length + data.cards.length + data.cardTransactions.length + data.invoicePayments.length + data.storeCredits.length + data.bills.length + data.bankAccounts.length + data.bankTransactions.length + data.savingsBoxes.length + data.savingsMovements.length + data.investments.length + data.investmentMovements.length + data.loans.length + data.subscriptions.length + data.salaryRecords.length + data.homeExpenses.residents.length + data.homeExpenses.bills.length + data.homeExpenses.residentDebts.length;
   }
   function openProfilesModal(startup) {
     if(startup) profileSelectionRequired=true;
     var active = getActiveProfile();
-    var cards = profileStore.profiles.map(function(profile){
+    var accessProfiles=profileStore.profiles.filter(function(profile){return profile.loginEnabled!==false;});
+    var cards = accessProfiles.map(function(profile){
       var selected = active && profile.id === active.id;
       var created = new Date(profile.createdAt);
       var createdLabel = isNaN(created.getTime()) ? '' : ' · criado em ' + created.toLocaleDateString('pt-BR');
-      return '<div class="profile-option ' + (selected ? 'selected' : '') + '"><button type="button" class="profile-option-main" data-action="switch-profile" data-id="' + profile.id + '">' + profileAvatarHtml(profile, 'profile-avatar-large') + '<span><strong>' + escapeHtml(profile.name) + (profile.passwordHash ? ' <span class="profile-password-badge" title="Perfil protegido">🔒</span>' : '') + '</strong><small>' + profileRecordCount(profile) + ' registro(s) disponíveis' + createdLabel + (selected ? ' · perfil atual' : '') + '</small></span></button><div class="profile-option-actions"><button type="button" class="secondary-btn compact-btn" data-action="edit-profile" data-id="' + profile.id + '">Editar</button><button type="button" class="danger-btn compact-btn" data-action="delete-profile" data-id="' + profile.id + '" ' + (profileStore.profiles.length <= 1 ? 'disabled' : '') + '>Excluir</button></div></div>';
+      return '<div class="profile-option ' + (selected ? 'selected' : '') + '"><button type="button" class="profile-option-main" data-action="switch-profile" data-id="' + profile.id + '">' + profileAvatarHtml(profile, 'profile-avatar-large') + '<span><strong>' + escapeHtml(profile.name) + '</strong><small>' + profileRecordCount(profile) + ' registro(s) próprios' + createdLabel + (selected ? ' · perfil atual' : '') + '</small></span></button><div class="profile-option-actions"><button type="button" class="secondary-btn compact-btn" data-action="edit-profile" data-id="' + profile.id + '">Editar</button><button type="button" class="danger-btn compact-btn" data-action="delete-profile" data-id="' + profile.id + '" ' + (accessProfiles.length <= 1 ? 'disabled' : '') + '>Excluir</button></div></div>';
     }).join('');
     var closeButton=startup?'':'<button type="button" class="modal-close" data-action="close-modal" aria-label="Fechar">×</button>';
     var footerClose=startup?'':'<button type="button" class="secondary-btn" data-action="close-modal">Fechar</button>';
-    $('modal-root').innerHTML = '<div class="modal-backdrop"><div class="modal profile-modal"><div class="modal-title-row"><div><h2>Perfis de acesso</h2><p class="modal-desc">Escolha quem está entrando. Todos acessam a mesma base conforme suas permissões.</p></div>'+closeButton+'</div><div class="profile-options">' + cards + '</div><div class="actions"><button type="button" class="lime-btn" data-action="new-profile">+ Novo perfil</button>'+footerClose+'</div></div></div>';
+    $('modal-root').innerHTML = '<div class="modal-backdrop"><div class="modal profile-modal"><div class="modal-title-row"><div><h2>Perfis financeiros</h2><p class="modal-desc">Os perfis organizam dados financeiros. O acesso ao RB Gestão é controlado exclusivamente pelo e-mail e senha da conta.</p></div>'+closeButton+'</div><div class="profile-options">' + cards + '</div><div class="actions"><button type="button" class="lime-btn" data-action="new-profile">+ Novo perfil</button>'+footerClose+'</div></div></div>';
   }
   function openProfileForm(profile) {
     profile = profile || { id:'', name:'', avatar:'initials', photo:'', color:'#b7ff3c' };
@@ -2291,17 +2370,11 @@
     var photoEditor = '<div class="profile-photo-editor span-2"><div id="profile-photo-preview">' + profileAvatarHtml(previewProfile,'profile-avatar-editor') + '</div><div><strong>Foto do perfil</strong><small>Escolha JPG, PNG ou WebP. A imagem será recortada em formato quadrado.</small><div class="row wrap"><label class="secondary-btn profile-photo-button" for="profilePhoto">Escolher foto</label><input class="profile-photo-file" id="profilePhoto" type="file" accept="image/png,image/jpeg,image/webp"><button type="button" class="danger-btn" id="remove-profile-photo" ' + (!pendingPhoto ? 'disabled' : '') + '>Remover foto</button></div></div></div>';
     var profileColor=normalizeHexColor(profile.color,'#B7FF3C');
     var colorField='<div class="field category-color-field"><label for="profileColor">Cor de identificação</label><input class="input category-color-input" id="profileColor" name="profileColor" type="color" value="'+profileColor+'" required><small id="profile-color-value">'+profileColor+'</small></div>';
-    var passwordFields = field(profile.id ? 'Nova senha numérica (deixe em branco para manter)' : 'Senha numérica do perfil (opcional)','profilePassword','password','','inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="12" autocomplete="new-password"') + field('Confirmar senha numérica','profilePasswordConfirm','password','','inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="12" autocomplete="new-password"');
-    if (profile.id && profile.passwordHash) passwordFields += '<label class="check form-full"><input type="checkbox" name="removeProfilePassword" value="yes"> Remover a senha atual deste perfil</label>';
-    var body = '<div class="form-grid">' + photoEditor + field('Nome do perfil','profileName','text',profile.name,'required maxlength="40"') + selectObjectField('Avatar alternativo','profileAvatar',avatarOptions,profile.avatar || 'initials') + colorField + passwordFields + '</div><p class="form-note">A senha é opcional e protege o acesso ao perfil. Ela não é salva em texto aberto.</p>';
-    showModal(profile.id ? 'Editar perfil' : 'Novo perfil', profile.id ? 'Altere a identificação ou a senha de acesso.' : 'Crie um usuário para acessar a base financeira conforme as permissões.', body, async function(fd){
+    var body = '<div class="form-grid">' + photoEditor + field('Nome do perfil','profileName','text',profile.name,'required maxlength="40"') + selectObjectField('Avatar alternativo','profileAvatar',avatarOptions,profile.avatar || 'initials') + colorField + '</div><p class="form-note">Este perfil organiza dados financeiros e não possui senha própria.</p>';
+    showModal(profile.id ? 'Editar perfil financeiro' : 'Novo perfil financeiro', profile.id ? 'Altere somente a identificação do perfil.' : 'Crie uma nova base financeira. Usuários de acesso são administrados pela conta.', body, async function(fd){
       if (photoProcessing) return toast('Aguarde o processamento da foto.');
       var name = String(fd.get('profileName') || '').trim();
       if (!name) return toast('Informe o nome do perfil.');
-      var password = String(fd.get('profilePassword') || '');
-      var confirmation = String(fd.get('profilePasswordConfirm') || '');
-      if (password && !/^\d{4,12}$/.test(password)) return toast('A senha deve conter de 4 a 12 números.');
-      if (password !== confirmation) return toast('A confirmação da senha não confere.');
       if (profile.id) {
         var current = profileStore.profiles.find(function(item){ return item.id === profile.id; });
         if (!current) return;
@@ -2309,15 +2382,15 @@
         current.avatar = fd.get('profileAvatar') || 'initials';
         current.photo = pendingPhoto;
         current.color = normalizeHexColor(fd.get('profileColor'),'#B7FF3C');
-        if (fd.get('removeProfilePassword') === 'yes') { current.passwordHash = ''; current.passwordType=''; delete unlockedProfiles[current.id]; }
-        else if (password) { if(storageService)storageService.checkpoint(); Object.assign(current,await root.RBProfileSecurity.create(password)); current.passwordType='pin'; unlockedProfiles[current.id] = true; }
+        // Senhas de perfis legados deixam de participar da autenticação.
+        delete unlockedProfiles[current.id];
         current.updatedAt = new Date().toISOString();
       } else {
         var created = normalizeProfile({ name:name, avatar:fd.get('profileAvatar'), photo:pendingPhoto, color:normalizeHexColor(fd.get('profileColor'),'#B7FF3C'), data:defaultState() }, profileStore.profiles.length);
-        if (password) { Object.assign(created,await root.RBProfileSecurity.create(password)); created.passwordType='pin'; unlockedProfiles[created.id] = true; }
+        ensureCasaAccess(created,getCasaProfile(),true);
         profileStore.profiles.push(created);
         profileStore.activeProfileId = created.id;
-      state = profileStore.sharedData;
+      activateCurrentProfileState();
         activeScreen = 'dashboard';
         profileSelectionRequired = false;
       }
@@ -2356,12 +2429,15 @@
   }
   function requestDeleteProfile(id) {
     var profile = profileStore.profiles.find(function(item){ return item.id === id; });
-    if (!profile || profileStore.profiles.length <= 1) return toast('É necessário manter pelo menos um perfil.');
+    var accessProfiles=profileStore.profiles.filter(function(item){return item.loginEnabled!==false;});
+    if (!profile || profile.kind==='home') return toast('O perfil Casa é obrigatório e não pode ser excluído.');
+    if (accessProfiles.length <= 1) return toast('É necessário manter pelo menos um perfil de acesso.');
     var records = profileRecordCount(profile);
-    confirmAction('Excluir perfil', 'O acesso de "' + profile.name + '" será removido. Os ' + records + ' registro(s) financeiros compartilhados não serão apagados.', function(){
+    confirmAction('Excluir perfil', 'O acesso de "' + profile.name + '" e seus ' + records + ' registro(s) próprios serão removidos. Gere um backup antes de confirmar.', function(){
       profileStore.profiles = profileStore.profiles.filter(function(item){ return item.id !== id; });
-      if (profileStore.activeProfileId === id) profileStore.activeProfileId = profileStore.profiles[0].id;
-      state = profileStore.sharedData;
+      if (profileStore.activeProfileId === id) profileStore.activeProfileId = profileStore.profiles.find(function(item){return item.loginEnabled!==false;}).id;
+      profileStore.profiles.forEach(function(item){screens.forEach(function(screen){var policy=item.permissions&&item.permissions[screen.id];if(policy&&Array.isArray(policy.profileIds))policy.profileIds=policy.profileIds.filter(function(profileId){return profileId!==id;});});});
+      activateCurrentProfileState();
       saveProfileStore();
       render();
       toast('Perfil excluído.');
@@ -2825,7 +2901,7 @@
           var restored=normalizeProfileStore(parsed.profileStore);
           if(storageService)storageService.import(restored);
           profileStore = restored;
-          state = profileStore.sharedData;
+          activateCurrentProfileState();
           saveProfileStore();
           render();
           toast('Backup de perfis importado com sucesso.');
@@ -2857,12 +2933,17 @@
     if(action.indexOf('category')>=0)return 'categories';
     if(action.indexOf('institution')>=0)return 'institutions';
     if(action==='open-module-report'&&button)return button.getAttribute('data-report-module')||activeScreen;
-    if(['choose-backup-folder','save-local-backup','run-auto-backup','import-backup','reset-data','save-profile-permissions','save-remote-access','copy-remote-access-link','configure-mobile-connection'].indexOf(action)>=0)return 'settings';
+    if(['choose-backup-folder','save-local-backup','run-auto-backup','import-backup','reset-data','save-profile-permissions','copy-profile-permissions','new-profile','edit-profile','delete-profile','save-remote-access','copy-remote-access-link','configure-mobile-connection'].indexOf(action)>=0)return 'settings';
     return activeScreen;
   }
   function actionPermission(action) {
     action=String(action||'');
-    if(!action||['settings-tab','copy-pairing-code','copy-browser-link','copy-remote-access-link','copy-bill-line','show-bill-barcode','mobile-sidebar','toggle-sidebar','close-modal','cancel-profile-unlock','open-profiles','switch-profile','new-profile','edit-profile','delete-profile','open-module-report','open-loan-report','print-loan-report','loan-details','salary-loan-details','export-backup','save-local-backup','toggle-all-loan-installments','open-inactive-accounts','open-inactive-cards','saving-history','investment-history','manage-investment-categories','home-bill-history','check-for-updates','force-update','open-permissions-popout','verify-update-modal','download-update-modal','pay-home-bill','approve-pairing','deny-pairing','set-device-status'].indexOf(action)>=0)return '';
+    if(!action||['settings-tab','copy-pairing-code','copy-browser-link','copy-remote-access-link','copy-bill-line','show-bill-barcode','mobile-sidebar','toggle-sidebar','close-modal','cancel-profile-unlock','open-profiles','switch-profile','loan-details','salary-loan-details','toggle-all-loan-installments','open-inactive-accounts','open-inactive-cards','saving-history','investment-history','home-bill-history','check-for-updates','force-update','open-permissions-popout','verify-update-modal','download-update-modal','pay-home-bill','approve-pairing','deny-pairing','set-device-status','toggle-consolidated-view'].indexOf(action)>=0)return '';
+    if(['new-profile','edit-profile','delete-profile','save-profile-permissions','copy-profile-permissions','manage-investment-categories'].indexOf(action)>=0)return 'administer';
+    if(action.indexOf('delete-')===0)return 'delete';
+    if(action.indexOf('import')>=0)return 'import';
+    if(action.indexOf('reconcile')>=0||action.indexOf('concili')>=0)return 'reconcile';
+    if(action.indexOf('report')>=0||action.indexOf('export')>=0||action.indexOf('print')>=0||action==='save-local-backup')return 'export';
     if(action.indexOf('new-')===0||action==='set-salary')return 'create';
     return 'edit';
   }
@@ -2907,6 +2988,8 @@
     if (action === 'open-profiles') return openProfilesModal();
     if (action === 'new-profile') return openProfileForm();
     if (action === 'save-profile-permissions') return saveProfilePermissions();
+    if (action === 'copy-profile-permissions') return copyProfilePermissions();
+    if (action === 'toggle-consolidated-view') { consolidatedView=!consolidatedView;render();return; }
     if (action === 'copy-pairing-code') return copyRemoteValue(remoteAccessStatus.pairingCode);
     if (action === 'copy-browser-link') return copyRemoteValue(remoteAccessStatus.publicUrl,'remote-browser-link');
     if (action === 'rotate-pairing-code') return rotatePairingCode();
@@ -2914,7 +2997,7 @@
     if (action === 'approve-pairing' || action === 'deny-pairing') return decidePairing(btn.getAttribute('data-request-id'), action === 'approve-pairing');
     if (action === 'set-device-status') return setDeviceStatus(btn.getAttribute('data-device-id'), btn.getAttribute('data-device-status'));
     if (action === 'unlink-remote-device') return confirmAction('Desvincular dispositivo','Você precisará parear novamente para acessar este computador.',function(){fetch('/v1/pairing/unlink',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(response){if(response.ok)location.replace('/pair');else toast('Não foi possível desvincular.');}).catch(function(){toast('Conexão indisponível.');});});
-    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','registrations'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
+    if (action === 'settings-tab') { var tab=String(btn.getAttribute('data-tab')||'system'); settingsTab=['system','appearance','backup','sharing','environment'].indexOf(tab)>=0?tab:'system'; if(root.innerWidth<=760&&$('app-shell')){$('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important');$('app-shell').querySelector('.main').style.setProperty('grid-column','2','important');} render(); return; }
     if (action === 'check-for-updates') return checkForUpdates(false);
     if (action === 'force-update') return checkForUpdates(true);
     if (action === 'verify-update-modal') return checkForUpdates(false);
@@ -3059,7 +3142,14 @@
     $('content').addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'search-box') { searchText = ev.target.value; render(); var box=$('search-box'); if(box){ box.focus(); box.selectionStart = box.selectionEnd = box.value.length; } } });
     $('content').addEventListener('change', function(ev){
       var target = ev.target;
-      if (!target || !target.id) return;
+      if (!target) return;
+      if(target.matches&&target.matches('[data-permission-mode]')){
+        var card=target.closest('[data-permission-card]'),shared=card&&card.querySelector('.permission-shared-profiles');
+        if(shared)shared.hidden=target.value!=='shared';
+        if(card)Array.prototype.slice.call(card.querySelectorAll('.permission-mode')).forEach(function(label){label.classList.toggle('selected',!!label.querySelector('input:checked'));});
+        return;
+      }
+      if (!target.id) return;
       if (target.id === 'permissions-profile-select') { permissionsProfileId=target.value; render(); return; }
       if (target.id.indexOf('settings-') === 0) { if(!hasModulePermission('settings','edit')){toast('Este perfil não pode editar configurações.');render();return;} return updateSetting(target); }
       if (target.id === 'home-current-resident') { homeExpensesData().currentResidentId=target.value; saveState(); render(); return; }
@@ -3094,7 +3184,7 @@
       var localActiveProfileId=profileStore&&profileStore.activeProfileId;
       profileStore=normalizeProfileStore(event.detail);
       if(localActiveProfileId&&profileStore.profiles.some(function(profile){return profile.id===localActiveProfileId;}))profileStore.activeProfileId=localActiveProfileId;
-      state=profileStore.sharedData;
+      activateCurrentProfileState();
       render();
     });
     if (root.rbDesktop && root.rbDesktop.sync) root.rbDesktop.sync.onIncoming(function(payload){
@@ -3102,7 +3192,7 @@
         var desktopActiveProfileId = profileStore && profileStore.activeProfileId;
         profileStore = normalizeProfileStore(payload.profileStore);
         if (desktopActiveProfileId && profileStore.profiles.some(function(profile){return profile.id===desktopActiveProfileId;})) profileStore.activeProfileId=desktopActiveProfileId;
-        state = profileStore.sharedData;
+      activateCurrentProfileState();
         saveProfileStore(false);
         render();
         toast('Dados atualizados pelo aplicativo mobile.');

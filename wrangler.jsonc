@@ -21,5 +21,23 @@
     "bindings": [{ "name": "SYNC_COORDINATOR", "class_name": "TenantSyncCoordinator" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantSyncCoordinator"] }],
+  "env": {
+    "staging": {
+      "assets": {
+        "directory": "public",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/api/*", "/v2/*", "/mobile", "/app", "/financeiro", "/health"]
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "rbfinanceiro-staging", "database_id": "9b1b5cfb-5527-4618-8989-102d93e56c62", "migrations_dir": "database/migrations" }
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "SYNC_COORDINATOR", "class_name": "TenantSyncCoordinator" }]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantSyncCoordinator"] }],
+      "vars": { "ENVIRONMENT": "staging" }
+    }
+  },
   // R2 será adicionado após habilitar R2 na conta Cloudflare; a API atual não depende dele.
 }

@@ -32,7 +32,7 @@
     return {
       configured: true, onboarded: true, installationId: installationId,
       appVersion: document.querySelector('#app-version')?.textContent.replace(/^Versão\s*/, '') || '2.4.36',
-      user: { id: account.id, name: account.name, email: account.email, verified: !!account.email_verified_at },
+      user: { id: account.id, name: account.name, email: account.email, verified: !!account.email_verified_at, canManageUsers: account.can_manage_users === true },
       subscription: { plan: account.plan, status: account.subscription_status || account.status },
       license: { plan: account.plan || 'FREE', offlineGraceUntil: account.plan_expires_at, perpetual: account.plan === 'VIP',
         entitlements: { features: account.plan_permissions || {}, limits: Object.assign({}, account.plan_limits || {}, { devices: account.device_count }) } },
@@ -118,6 +118,53 @@
       };
     });
   }
+  var modulePermissions = [
+    ['dashboard', 'Painel financeiro'], ['entries', 'Lançamentos'], ['accounts', 'Contas'],
+    ['cards', 'Cartões'], ['boletos', 'Boletos'], ['users.administer', 'Administrar usuários']
+  ];
+  function permissionsForm(value) {
+    value = value || {};
+    return '<fieldset class="rb-account-permissions"><legend>Permissões por módulo</legend>' + modulePermissions.map(function (item) {
+      return '<label><input type="checkbox" name="permission" value="' + item[0] + '"' + (value.all || value[item[0]] ? ' checked' : '') + '> ' + item[1] + '</label>';
+    }).join('') + '</fieldset>';
+  }
+  function selectedPermissions(form) {
+    var value = {};
+    form.querySelectorAll('input[name="permission"]:checked').forEach(function (input) { value[input.value] = true; });
+    return value;
+  }
+  async function manageUsers() {
+    var responses = await Promise.all([request('/api/v1/account/users'), request('/api/v1/account/security')]);
+    var users = responses[0].users || [], security = responses[1];
+    var list = users.map(function (user) {
+      return '<div class="rb-account-device"><div><strong>' + esc(user.name) + '</strong><small>' + esc(user.email) + ' · ' + esc(user.role) + ' · ' + (user.status === 'active' ? 'Ativo' : 'Bloqueado') + '</small></div>' +
+        (user.isCurrent ? '<span class="pill green">Você</span>' : '<button type="button" class="secondary-btn" data-edit-user="' + esc(user.id) + '">Editar</button>') + '</div>';
+    }).join('') || '<p>Nenhum usuário cadastrado.</p>';
+    var html = '<p>Usuários entram somente com o próprio e-mail e senha. Perfis financeiros existentes não são alterados.</p><h3>Usuários da conta</h3><div class="rb-user-list">' + list + '</div>' +
+      '<button type="button" class="primary-btn" data-new-user>Novo usuário</button><hr><h3>Segurança da sessão</h3>' +
+      '<form data-tenant-security class="rb-account-form"><label>Encerrar sessão após inatividade<select class="input" name="idleTimeoutSeconds">' + [300, 900, 1800, 3600, 7200, 14400, 43200].map(function (seconds) { return '<option value="' + seconds + '"' + (Number(security.idleTimeoutSeconds) === seconds ? ' selected' : '') + '>' + (seconds < 3600 ? (seconds / 60) + ' minutos' : (seconds / 3600) + ' hora' + (seconds === 3600 ? '' : 's')) + '</option>'; }).join('') + '</select></label><p role="status" hidden></p><button class="secondary-btn" type="submit">Salvar prazo</button></form>';
+    var view = modal('Gerenciar usuários', html);
+    function userEditor(existing) {
+      var isNew = !existing;
+      var formHtml = '<form data-user-form class="rb-account-form"><label>Nome<input class="input" name="name" required minlength="2" maxlength="120" value="' + esc(existing ? existing.name : '') + '" autocomplete="name"></label>' +
+        (isNew ? '<label>E-mail<input class="input" name="email" type="email" required autocomplete="email"></label><label>Senha temporária<input class="input" name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"></label>' : '<p><strong>' + esc(existing.email) + '</strong></p>') +
+        '<label>Função<select class="input" name="role"><option value="user"' + (!existing || existing.role === 'user' ? ' selected' : '') + '>Usuário</option><option value="admin"' + (existing && existing.role === 'admin' ? ' selected' : '') + '>Administrador da conta</option></select></label>' +
+        (isNew ? '' : '<label>Status<select class="input" name="status"><option value="active"' + (existing.status === 'active' ? ' selected' : '') + '>Ativo</option><option value="blocked"' + (existing.status === 'blocked' ? ' selected' : '') + '>Bloqueado</option></select></label>') + permissionsForm(existing && existing.permissions) + '<p role="status" hidden></p><button class="primary-btn" type="submit">' + (isNew ? 'Criar usuário' : 'Salvar usuário') + '</button></form>';
+      var edit = modal(isNew ? 'Novo usuário' : 'Editar usuário', formHtml);
+      edit.querySelector('form').onsubmit = async function (event) {
+        event.preventDefault(); var form = event.target, button = form.querySelector('button'), status = form.querySelector('[role="status"]'); button.disabled = true;
+        try { var payload = Object.fromEntries(new FormData(form)); payload.permissions = selectedPermissions(form); await request(isNew ? '/api/v1/account/users' : '/api/v1/account/users/' + encodeURIComponent(existing.id), payload, isNew ? 'POST' : 'PUT'); edit.close(); view.close(); await manageUsers(); }
+        catch (error) { formError(status, error); button.disabled = false; }
+      };
+    }
+    view.querySelector('[data-new-user]').onclick = function () { userEditor(null); };
+    view.querySelectorAll('[data-edit-user]').forEach(function (button) { button.onclick = function () { userEditor(users.find(function (user) { return user.id === button.dataset.editUser; })); }; });
+    view.querySelector('[data-tenant-security]').onsubmit = async function (event) {
+      event.preventDefault(); var form = event.target, status = form.querySelector('[role="status"]');
+      try { await request('/api/v1/account/security', { idleTimeoutSeconds: Number(new FormData(form).get('idleTimeoutSeconds')) }, 'PUT'); status.textContent = 'Prazo de inatividade atualizado.'; status.hidden = false; }
+      catch (error) { formError(status, error); }
+    };
+  }
   async function plan() {
     var responses = await Promise.all([request('/api/v1/account/subscription'), request('/api/v1/account/plans')]);
     var data = responses[0], catalog = responses[1].plans || [];
@@ -187,6 +234,7 @@
     }
     if (action === 'devices') return devices();
     if (action === 'profile') return profile();
+    if (action === 'users') return manageUsers();
     if (action === 'checkout' || action === 'plans') return plan();
     if (action === 'verify') return request('/api/v1/account/verification', {});
     if (action === 'portal') {
@@ -214,4 +262,18 @@
       if (target) target.textContent = error.message;
     }
   });
+  // Uma sessão só é renovada quando há uso real da tela. O login salvo no
+  // navegador nunca envia o formulário por conta própria.
+  var activityTimer = null;
+  function reportActivity() {
+    if (!localStorage.getItem(tokenKey) || document.hidden) return;
+    request('/api/v1/auth/activity', {}, 'POST').catch(function () {});
+  }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (eventName) {
+    document.addEventListener(eventName, function () {
+      if (activityTimer) return;
+      activityTimer = setTimeout(function () { activityTimer = null; reportActivity(); }, 1500);
+    }, { passive: true });
+  });
+  setInterval(reportActivity, 5 * 60 * 1000);
 })(window);

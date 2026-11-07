@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const origin = 'https://rbfinanceirosite-api.rbgestao.workers.dev';
+const origin = process.env.RB_VERIFY_ORIGIN || 'https://rbfinanceirosite-api.rbgestao.workers.dev';
+const expectedEnvironment = process.env.RB_VERIFY_ENVIRONMENT || 'production';
 const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const releaseToken = `${version}-${Date.now()}`;
 const results = [];
@@ -41,7 +42,7 @@ const files = [
 ];
 await Promise.all(files.map(([path, file]) => asset(path, file)));
 await Promise.all([
-  json('/health', 200, data => assert.equal(data.status, 'online')),
+  json('/health', 200, data => { assert.equal(data.status, 'online'); assert.equal(data.environment, expectedEnvironment); }),
   json('/v2/mobile/identity', 200, data => { assert.equal(data.protocol, 2); assert.equal(data.installationId, 'rbfinanceirosite-cloud-v2'); }),
   ...['/api/v1/me', '/api/v1/account', '/api/v1/mobile-access', '/api/v1/mobile-access/store', '/v2/mobile/heartbeat', '/v2/sync/pull', '/mobile'].map(path => json(path, 401)),
   json('/v2/not-found', 404),

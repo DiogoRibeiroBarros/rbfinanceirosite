@@ -1,9 +1,9 @@
 import { importMobileStore, mobileRoutes } from './mobile';
 import { monitorRoutes, recordMonitorError, monitorModule, monitorMaintenance, type MonitorSecrets } from './monitor';
-export type Env = Cloudflare.Env & MonitorSecrets & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string };
+export type Env = Cloudflare.Env & MonitorSecrets & { TERMS_URL?: string; PRIVACY_URL?: string; MP_ACCESS_TOKEN?: string; MP_WEBHOOK_SECRET?: string; MP_NOTIFICATION_URL?: string; MP_PLAN_PRICES_JSON?: string; MP_CONFIG_KEY?: string; ENVIRONMENT?: string };
 
-export type TenantContext = { userId: string; tenantId: string; role: string; sessionId: string };
-type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string };
+export type TenantContext = { userId: string; tenantId: string; role: string; membershipRole: string; permissions: Record<string, unknown>; sessionId: string; idleTimeoutSeconds: number };
+type SessionRow = { session_id: string; user_id: string; tenant_id: string; role: string; membership_role: string; membership_status: string; permissions_json: string; idle_timeout_seconds: number; last_activity_at: string };
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' } });
 const errorHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' };
@@ -45,10 +45,27 @@ const jsonObject = (value: unknown) => { try { const parsed = typeof value === '
 const mercadoPagoSignatureValid = async (request: Request, secret: string, dataId: string) => { const signature = request.headers.get('x-signature') || ''; const requestId = request.headers.get('x-request-id') || ''; const parts = Object.fromEntries(signature.split(',').map((item) => item.trim().split('=').map(String)).filter((item) => item.length === 2)); const timestamp = String(parts.ts || ''); const received = String(parts.v1 || ''); if (!timestamp || !received || !requestId || !dataId || Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60 * 1000) return false; const manifest = `id:${dataId};request-id:${requestId};ts:${timestamp};`; return safeEqual(await hmacHex(secret, manifest), received); };
 const body = async (request: Request) => await request.json().catch(() => ({})) as Record<string, unknown>;
 const sessionResponse = (token: string, context: { userId: string; tenantId: string; role: string }) => json({ token, user: context });
+const canManageUsers = (context: TenantContext) => context.role === 'admin' || context.membershipRole === 'owner' || context.membershipRole === 'admin' || context.permissions.all === true || context.permissions['users.administer'] === true;
 async function tenantContext(request: Request, env: Env): Promise<TenantContext | null> {
   const token = bearer(request); if (!token) return null;
-  const row = await env.DB.prepare("SELECT s.id AS session_id,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='active' AND t.status='active'").bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>();
-  return row ? { userId: row.user_id, tenantId: row.tenant_id, role: row.role, sessionId: row.session_id } : null;
+  let row: SessionRow | null = null;
+  try { row = await env.DB.prepare("SELECT s.id AS session_id,s.last_activity_at,u.id AS user_id,u.tenant_id,u.role,m.role AS membership_role,m.status AS membership_status,m.permissions_json,ts.idle_timeout_seconds FROM sessions s JOIN users u ON u.id=s.user_id JOIN tenants t ON t.id=u.tenant_id JOIN tenant_memberships m ON m.user_id=u.id AND m.tenant_id=u.tenant_id JOIN tenant_security ts ON ts.tenant_id=u.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='active' AND t.status='active'").bind(await tokenHash(token), new Date().toISOString()).first<SessionRow>(); }
+  catch (error) {
+    // Compatibilidade exclusiva para uma base ainda não migrada. A migração
+    // 0013 cria a associação explícita usada no caminho normal acima. Nunca
+    // use esse caminho em caso de falha transitória do banco: isso poderia
+    // transformar uma indisponibilidade em uma decisão de autorização.
+    const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (!message.includes('no such table') && !message.includes('no such column')) throw error;
+    const legacy = await env.DB.prepare("SELECT s.id AS session_id,s.created_at AS last_activity_at,u.id AS user_id,u.tenant_id,u.role FROM sessions s JOIN users u ON u.id=s.user_id JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='active' AND t.status='active'").bind(await tokenHash(token), new Date().toISOString()).first<Partial<SessionRow>>();
+    if (!legacy) return null;
+    return { userId:String(legacy.user_id), tenantId:String(legacy.tenant_id), role:String(legacy.role), membershipRole:['admin','owner'].includes(String(legacy.role))?'owner':'user', permissions:String(legacy.role)==='admin'?{all:true}:{}, sessionId:String(legacy.session_id), idleTimeoutSeconds:3600 };
+  }
+  if (!row || row.membership_status !== 'active') return null;
+  const idleTimeoutSeconds = Math.max(300, Math.min(43200, Number(row.idle_timeout_seconds || 3600)));
+  const lastActivity = Date.parse(row.last_activity_at || '');
+  if (!Number.isFinite(lastActivity) || lastActivity + idleTimeoutSeconds * 1000 <= Date.now()) { await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL').bind(new Date().toISOString(), row.session_id).run(); return null; }
+  return { userId: row.user_id, tenantId: row.tenant_id, role: row.role, membershipRole: row.membership_role, permissions: jsonObject(row.permissions_json), sessionId: row.session_id, idleTimeoutSeconds };
 }
 const requireTenant = async (request: Request, env: Env) => { const context = await tenantContext(request, env); if (!context) throw new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: errorHeaders }); return context; };
 const requireAdmin = async (request: Request, env: Env) => {
@@ -95,7 +112,7 @@ export default { async scheduled(_event: ScheduledController, env: Env, ctx: Exe
     if (monitor) return monitor;
     const mobile = await mobileRoutes(request, env, requireTenant);
     if (mobile) return mobile;
-    if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: 'production' });
+    if (url.pathname === '/health' || url.pathname === '/api/v1/health') return json({ status: 'online', service: 'RB Gestão Financeira', apiVersion: '1', environment: env.ENVIRONMENT || 'production' });
     if (url.pathname === '/api/v1/payments/mercadopago/webhook' && request.method === 'POST') {
       const input = await body(request); const dataId = url.searchParams.get('data.id') || String((input.data as Record<string, unknown> | undefined)?.id || '');
       const mp = await mercadoPagoConfig(env);
@@ -141,7 +158,9 @@ export default { async scheduled(_event: ScheduledController, env: Env, ctx: Exe
       await env.DB.batch([
         env.DB.prepare('INSERT INTO tenants (id,name,status,created_at) VALUES (?,?,?,?)').bind(tenantId, `Conta de ${name}`, 'active', now),
         env.DB.prepare('INSERT INTO users (id,tenant_id,name,email,password_hash,role,status,created_at,plan,plan_expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(userId, tenantId, name, email, hash, 'owner', 'active', now, 'FREE', new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString()),
-        env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)').bind(sessionId, userId, await tokenHash(token), new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(), now)
+        env.DB.prepare('INSERT INTO tenant_memberships (id,tenant_id,user_id,role,status,permissions_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(id(), tenantId, userId, 'owner', 'active', '{"all":true}', now, now),
+        env.DB.prepare('INSERT INTO tenant_security (tenant_id,idle_timeout_seconds,updated_at) VALUES (?,?,?)').bind(tenantId, 3600, now),
+        env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,last_activity_at,created_at) VALUES (?,?,?,?,?,?)').bind(sessionId, userId, await tokenHash(token), new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(), now, now)
       ]);
       return sessionResponse(token, { userId, tenantId, role: 'owner' });
     }
@@ -149,18 +168,42 @@ export default { async scheduled(_event: ScheduledController, env: Env, ctx: Exe
       const input = await body(request); const email = normalizeEmail(input.email); const password = String(input.password || '');
       const user = await env.DB.prepare('SELECT id,tenant_id,role,password_hash,status FROM users WHERE lower(email)=lower(?) LIMIT 1').bind(email).first<{ id: string; tenant_id: string; role: string; password_hash: string; status: string }>();
       if (!user || user.status !== 'active' || !(await verifyPassword(password, user.password_hash))) return json({ error: 'E-mail ou senha inválidos.' }, 401);
-      const token = `${id()}${id()}`; const now = new Date().toISOString(); await env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,?)').bind(id(), user.id, await tokenHash(token), new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(), now).run();
+      const token = `${id()}${id()}`; const now = new Date().toISOString(); await env.DB.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,last_activity_at,created_at) VALUES (?,?,?,?,?,?)').bind(id(), user.id, await tokenHash(token), new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString(), now, now).run();
       return sessionResponse(token, { userId: user.id, tenantId: user.tenant_id, role: user.role });
     }
     if (url.pathname === '/api/v1/auth/logout' && request.method === 'POST') { const context = await requireTenant(request, env); await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE id=?').bind(new Date().toISOString(), context.sessionId).run(); return json({ ok: true }); }
+    if (url.pathname === '/api/v1/auth/activity' && request.method === 'POST') { const context = await requireTenant(request, env); const now = new Date().toISOString(); await env.DB.prepare('UPDATE sessions SET last_activity_at=? WHERE id=? AND revoked_at IS NULL').bind(now, context.sessionId).run(); return json({ ok:true, idleTimeoutSeconds:context.idleTimeoutSeconds, lastActivityAt:now }); }
     if (url.pathname === '/api/v1/me' && request.method === 'GET') { const context = await requireTenant(request, env); return json(context); }
     if (url.pathname === '/api/v1/account' && request.method === 'GET') {
       const context = await requireTenant(request, env);
-      const account = await env.DB.prepare('SELECT u.id,u.tenant_id,u.name,u.email,u.role,u.plan,u.plan_expires_at,u.status,u.created_at,p.phone,p.avatar_url,p.email_verified_at,(SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.tenant_id=u.tenant_id AND d.revoked_at IS NULL) AS device_count FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=? AND u.tenant_id=?').bind(context.userId, context.tenantId).first<{ plan: string; plan_expires_at: string | null; status: string }>();
+      const account = await env.DB.prepare("SELECT u.id,u.tenant_id,u.name,u.email,u.role,COALESCE(owner.plan,u.plan) AS plan,COALESCE(owner.plan_expires_at,u.plan_expires_at) AS plan_expires_at,u.status,u.created_at,p.phone,p.avatar_url,p.email_verified_at,(SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.tenant_id=u.tenant_id AND d.revoked_at IS NULL) AS device_count FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id LEFT JOIN tenant_memberships owner_membership ON owner_membership.tenant_id=u.tenant_id AND owner_membership.role='owner' AND owner_membership.status='active' LEFT JOIN users owner ON owner.id=owner_membership.user_id WHERE u.id=? AND u.tenant_id=?").bind(context.userId, context.tenantId).first<{ plan: string; plan_expires_at: string | null; status: string }>();
       if (!account) return json({ error: 'Conta não encontrada.' }, 404);
       const planDefinition = await env.DB.prepare('SELECT permissions_json,limits_json FROM plan_catalog WHERE code=?').bind(account.plan).first<{ permissions_json: string; limits_json: string }>();
       const expired = account.plan !== 'VIP' && account.plan_expires_at && Date.parse(account.plan_expires_at) <= Date.now();
-      return json({ ...account, plan_permissions: jsonObject(planDefinition?.permissions_json), plan_limits: jsonObject(planDefinition?.limits_json), subscription_status: expired ? 'expired' : account.status });
+      return json({ ...account, membership_role: context.membershipRole, user_permissions: context.permissions, can_manage_users: canManageUsers(context), plan_permissions: jsonObject(planDefinition?.permissions_json), plan_limits: jsonObject(planDefinition?.limits_json), subscription_status: expired ? 'expired' : account.status });
+    }
+    if (url.pathname === '/api/v1/account/security' && request.method === 'GET') { const context=await requireTenant(request,env); return json({ idleTimeoutSeconds:context.idleTimeoutSeconds, minimum:300, maximum:43200, canConfigure:canManageUsers(context) }); }
+    if (url.pathname === '/api/v1/account/security' && request.method === 'PUT') {
+      const context=await requireTenant(request,env); if(!canManageUsers(context))return json({error:'Sem permissão para alterar a segurança da conta.'},403);
+      const seconds=Math.round(Number((await body(request)).idleTimeoutSeconds)); if(!Number.isInteger(seconds)||seconds<300||seconds>43200)return json({error:'Informe um período entre 5 minutos e 12 horas.'},400);
+      const now=new Date().toISOString(); await env.DB.batch([env.DB.prepare('UPDATE tenant_security SET idle_timeout_seconds=?,updated_at=? WHERE tenant_id=?').bind(seconds,now,context.tenantId),env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(),context.tenantId,context.userId,'tenant.security.idle_timeout.updated',JSON.stringify({seconds}),now)]); return json({ok:true,idleTimeoutSeconds:seconds});
+    }
+    if (url.pathname === '/api/v1/account/users' && request.method === 'GET') {
+      const context=await requireTenant(request,env); if(!canManageUsers(context))return json({error:'Sem permissão para administrar usuários.'},403);
+      const rows=await env.DB.prepare('SELECT u.id,u.name,u.email,u.status,m.role,m.status AS membership_status,m.permissions_json,m.profile_id,m.created_at FROM tenant_memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=? ORDER BY CASE m.role WHEN \'owner\' THEN 0 WHEN \'admin\' THEN 1 ELSE 2 END,u.name').bind(context.tenantId).all();
+      return json({ users:(rows.results||[]).map((row:any)=>({id:row.id,name:row.name,email:row.email,status:row.membership_status,role:row.role,permissions:jsonObject(row.permissions_json),profileId:row.profile_id||null,createdAt:row.created_at,isCurrent:row.id===context.userId})) });
+    }
+    if (url.pathname === '/api/v1/account/users' && request.method === 'POST') {
+      const context=await requireTenant(request,env); if(!canManageUsers(context))return json({error:'Sem permissão para administrar usuários.'},403);
+      const input=await body(request),name=String(input.name||'').trim(),email=normalizeEmail(input.email),rawPassword=String(input.password||''),role=['admin','user'].includes(String(input.role))?String(input.role):'user',profileId=String(input.profileId||'').trim()||null,permissions=jsonObject(input.permissions);
+      if(name.length<2||!validEmail(email)||rawPassword.length<8)return json({error:'Informe nome, e-mail válido e senha de pelo menos 8 caracteres.'},400);
+      const existing=await env.DB.prepare('SELECT id FROM users WHERE lower(email)=lower(?)').bind(email).first();if(existing)return json({error:'Este e-mail já está cadastrado.'},409);
+      const now=new Date().toISOString(),userId=id(); await env.DB.batch([env.DB.prepare('INSERT INTO users (id,tenant_id,name,email,password_hash,role,status,created_at,plan,plan_expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(userId,context.tenantId,name,email,await passwordHash(rawPassword),role,'active',now,'FREE',null),env.DB.prepare('INSERT INTO tenant_memberships (id,tenant_id,user_id,role,status,permissions_json,profile_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').bind(id(),context.tenantId,userId,role,'active',JSON.stringify(permissions),profileId,now,now),env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(),context.tenantId,context.userId,'tenant.user.created',JSON.stringify({targetUserId:userId,role,profileId}),now)]); return json({ok:true,id:userId},201);
+    }
+    if (url.pathname.startsWith('/api/v1/account/users/') && request.method === 'PUT') {
+      const context=await requireTenant(request,env); if(!canManageUsers(context))return json({error:'Sem permissão para administrar usuários.'},403);const userId=decodeURIComponent(url.pathname.split('/').pop()||'');const target=await env.DB.prepare('SELECT m.role,m.status FROM tenant_memberships m WHERE m.tenant_id=? AND m.user_id=?').bind(context.tenantId,userId).first<{role:string;status:string}>();if(!target)return json({error:'Usuário não encontrado.'},404);
+      const input=await body(request),name=String(input.name||'').trim(),role=userId===context.userId&&target.role==='owner'?'owner':(['admin','user'].includes(String(input.role))?String(input.role):target.role),status=['active','blocked'].includes(String(input.status))?String(input.status):target.status,profileIdProvided=input.profileId!==undefined,profileId=profileIdProvided?(String(input.profileId||'').trim()||null):null,permissions=input.permissions===undefined?undefined:jsonObject(input.permissions),now=new Date().toISOString();if(name.length<2)return json({error:'Informe um nome válido.'},400);if(target.role==='owner'&&(status!=='active'||role!=='owner'))return json({error:'O titular da conta não pode ser bloqueado ou rebaixado.'},409);
+      const statements=[env.DB.prepare('UPDATE users SET name=?,status=? WHERE id=? AND tenant_id=?').bind(name,status,userId,context.tenantId),env.DB.prepare('UPDATE tenant_memberships SET role=?,status=?,permissions_json=COALESCE(?,permissions_json),profile_id=CASE WHEN ? THEN ? ELSE profile_id END,updated_at=? WHERE tenant_id=? AND user_id=?').bind(role,status,permissions===undefined?null:JSON.stringify(permissions),profileIdProvided?1:0,profileId,now,context.tenantId,userId),env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(id(),context.tenantId,context.userId,'tenant.user.updated',JSON.stringify({targetUserId:userId,role,status}),now)];if(status==='blocked')statements.push(env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').bind(now,userId));await env.DB.batch(statements);return json({ok:true});
     }
     if (url.pathname === '/api/v1/account/device' && request.method === 'POST') {
       const context = await requireTenant(request, env); const input = await body(request);
