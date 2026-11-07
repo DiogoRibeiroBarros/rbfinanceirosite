@@ -53,8 +53,12 @@
   function note(message, showRestore, kind) {
     var card = document.getElementById('rb-cloud-sync-note');
     if (!card) { card = document.createElement('aside'); card.id = 'rb-cloud-sync-note'; card.className = 'card rb-cloud-sync-note'; card.innerHTML = '<p role="status"></p><button type="button" class="secondary-btn" hidden>Reabrir a base do servidor</button>'; document.querySelector('.main').prepend(card); }
-    card.dataset = card.dataset || {};
-    card.dataset.syncState = kind || 'info';
+    // DOMStringMap exists in browsers, but the lightweight test/WebView
+    // shims may expose only setAttribute.  Avoid replacing `dataset` (it is a
+    // read-only property in real browsers) while keeping both environments
+    // safe.
+    if (card.dataset) card.dataset.syncState = kind || 'info';
+    else if (card.setAttribute) card.setAttribute('data-sync-state', kind || 'info');
     card.querySelector('p').textContent = message;
     var button = card.querySelector('button'); button.hidden = !showRestore;
     button.onclick = async function () {
@@ -65,7 +69,8 @@
   }
   function clearTransientNote() {
     var card = document.getElementById('rb-cloud-sync-note');
-    if (card && card.dataset.syncState === 'transient') card.remove();
+    var state = card && card.dataset ? card.dataset.syncState : card && card.getAttribute ? card.getAttribute('data-sync-state') : '';
+    if (card && state === 'transient') card.remove();
   }
   function draft(value) {
     pending = { operationId: crypto.randomUUID(), profileStore: JSON.parse(JSON.stringify(value)), baseVersion: version };

@@ -1,4 +1,5 @@
 import type { Env, TenantContext } from './index';
+import { profileFinancialCount, validateProfileStoreMutation } from './profile-permissions';
 
 // Stable, public service identity expected by the existing APK's v2 protocol.
 // Authorization and financial data are always resolved separately from credentials.
@@ -31,9 +32,7 @@ export function validStore(value: unknown): value is Record<string, unknown> {
   return !!store && typeof store === 'object' && Array.isArray(store.profiles) && store.profiles.length > 0 && !!store.sharedData && typeof store.sharedData === 'object' && !Array.isArray(store.sharedData);
 }
 function financialCount(value: Record<string, unknown>): number {
-  const shared = value.sharedData as Record<string, unknown>;
-  const home = shared.homeExpenses as Record<string,unknown> | undefined;
-  return ['entries','bankAccounts','bankTransactions','cards','cardTransactions','invoicePayments','loans','subscriptions','investments','investmentMovements','savingsBoxes','savingsMovements','salaryRecords'].reduce((total, key) => total + (Array.isArray(shared[key]) ? shared[key].length : 0), 0) + ['residents','bills','residentDebts'].reduce((total,key)=>total+(home && Array.isArray(home[key]) ? home[key].length : 0),0);
+  return profileFinancialCount(value);
 }
 type PlanPolicy = { permissions: Record<string, unknown>; limits: Record<string, unknown> };
 async function planPolicy(env: Env, tenantId: string): Promise<PlanPolicy | null> {
@@ -46,12 +45,10 @@ async function planPolicy(env: Env, tenantId: string): Promise<PlanPolicy | null
   } catch { return null; }
 }
 function collectionCount(value: Record<string, unknown>, keys: string[]): number {
-  const shared = value.sharedData as Record<string, unknown> | undefined;
-  const home = shared?.homeExpenses as Record<string, unknown> | undefined;
-  return keys.reduce((total, key) => {
-    const source = ['residents', 'bills', 'residentDebts'].includes(key) ? home : shared;
-    return total + (source && Array.isArray(source[key]) ? source[key].length : 0);
-  }, 0);
+  const sources: Array<Record<string,unknown>|undefined> = String(value.version||'').startsWith('3.') && Array.isArray(value.profiles)
+    ? value.profiles.map(profile => profile && typeof profile === 'object' ? (profile as Record<string,unknown>).data as Record<string,unknown> : undefined)
+    : [value.sharedData as Record<string,unknown>];
+  return sources.reduce((grandTotal,source)=>{const home=source?.homeExpenses as Record<string,unknown>|undefined;return grandTotal+keys.reduce((total,key)=>{const target=['residents','bills','residentDebts'].includes(key)?home:source;return total+(target&&Array.isArray(target[key])?target[key].length:0);},0);},0);
 }
 function enforcePlanPolicy(policy: PlanPolicy | null, before: Record<string, unknown> | null, after: Record<string, unknown>): string | null {
   if (!policy) return 'O plano da conta não está configurado. A alteração foi preservada localmente.';
@@ -103,17 +100,24 @@ async function writeStore(env: Env, tenantId: string, deviceId: string, operatio
   try { previousSnapshot = before.payload_json ? JSON.parse(before.payload_json) as Record<string, unknown> : null; } catch { previousSnapshot = null; }
   const policyError = enforcePlanPolicy(await planPolicy(env, tenantId), previousSnapshot, snapshot);
   if (policyError) return { operationId, status: 'REJECTED', reason: 'plan_restricted', message: policyError };
+  const actorProfileId=String(previousSnapshot?.activeProfileId||snapshot.activeProfileId||'');
+  const permissionCheck=validateProfileStoreMutation(previousSnapshot,snapshot,actorProfileId);
+  if(!permissionCheck.ok)return {operationId,status:'REJECTED',reason:'profile_permission_denied',message:permissionCheck.message};
   if (before.version === Number(operation.baseVersion) && before.payload_json && financialCount(JSON.parse(before.payload_json)) > 0 && financialCount(snapshot) === 0) return { operationId, status: 'CONFLICT', reason: 'data_protected', serverVersion: before.version, serverData: JSON.parse(before.payload_json), message: 'Uma base vazia não pode substituir seus dados. Reabra a base do servidor; os dados foram preservados.' };
   const version = Number(operation.baseVersion) + 1, timestamp = now();
   // Compare-and-swap + receipt + legacy mirror in a single D1 transaction.
   // Parallel writes cannot silently replace a newer snapshot; retries are idempotent.
-  const results = await env.DB.batch([
+  const statements=[
     revision(env, tenantId, Number(operation.baseVersion)),
     env.DB.prepare('UPDATE tenant_profile_stores SET payload_json=?,version=version+1,updated_at=?,device_id=?,last_operation_id=? WHERE tenant_id=? AND version=? AND NOT EXISTS (SELECT 1 FROM mobile_sync_receipts WHERE tenant_id=? AND operation_id=?)').bind(payload, timestamp, deviceId, operationId, tenantId, Number(operation.baseVersion), tenantId, operationId),
     env.DB.prepare('INSERT OR IGNORE INTO mobile_sync_receipts (tenant_id,operation_id,device_id,version) SELECT tenant_id,?,?,version FROM tenant_profile_stores WHERE tenant_id=? AND last_operation_id=? AND version=?').bind(operationId, deviceId, tenantId, operationId, version),
     env.DB.prepare("INSERT INTO financial_records (id,tenant_id,kind,payload_json,created_at,updated_at) SELECT tenant_id||':cloud-profile-store',tenant_id,'profile_store',payload_json,updated_at,updated_at FROM tenant_profile_stores WHERE tenant_id=? AND last_operation_id=? AND version=? ON CONFLICT(id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at WHERE financial_records.tenant_id=excluded.tenant_id").bind(tenantId, operationId, version)
-  ]);
-  if (results[1].meta.changes) return { operationId, status: 'SUCCESS', version, sequence: version };
+  ];
+  const results = await env.DB.batch(statements);
+  if (results[1].meta.changes) {
+    if(permissionCheck.audit.length)await env.DB.prepare('INSERT INTO audit_events (id,tenant_id,user_id,action,metadata_json,created_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(),tenantId,null,'profile.store.authorized',JSON.stringify({actorProfileId,changes:permissionCheck.audit.slice(0,100),deviceId,operationId}),timestamp).run();
+    return { operationId, status: 'SUCCESS', version, sequence: version };
+  }
   const receipt = await env.DB.prepare('SELECT version FROM mobile_sync_receipts WHERE tenant_id=? AND operation_id=?').bind(tenantId, operationId).first<{ version: number }>();
   if (receipt) return { operationId, status: 'ALREADY_PROCESSED', version: receipt.version };
   const current = await readStore(env, tenantId);
