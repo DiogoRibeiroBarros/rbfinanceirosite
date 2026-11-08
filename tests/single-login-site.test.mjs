@@ -9,7 +9,7 @@ const worker = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
 const migration = readFileSync(new URL('../database/migrations/0013_tenant_identity_access.sql', import.meta.url), 'utf8');
 
 test('login do Gestão usa somente e-mail e senha e não é enviado pelo preenchimento automático', () => {
-  assert.match(gestao, /id="email" type="email" autocomplete="email" required/);
+  assert.match(gestao, /id="email" name="email" type="email" autocomplete="username" value="" required/);
   assert.match(gestao, /id="password" type="password"[^>]*autocomplete="current-password"/);
   assert.match(gestao, /form\.onsubmit=async e=>\{e\.preventDefault\(\)/);
   assert.doesNotMatch(gestao, /email\.on(?:input|change)|password\.on(?:input|change)/);
