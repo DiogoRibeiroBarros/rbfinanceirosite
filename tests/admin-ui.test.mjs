@@ -61,6 +61,7 @@ test('login começa sem credenciais próprias e permite o preenchimento pelo nav
   assert.match(gestao, /name="email"[^>]*autocomplete="username"[^>]*value=""/);
   assert.match(gestao, /name="password"[^>]*autocomplete="current-password"[^>]*value=""/);
   assert.match(gestao, /form\.onsubmit=async/);
-  assert.match(gestao, /pageshow[\s\S]*event\.persisted[\s\S]*form\.reset\(\)/);
+  assert.match(gestao, /function resetLoginFields\(\)\{form\.reset\(\);message\(''\)/);
+  assert.match(gestao, /if\(!\$\('#email'\)\.value\)\$\('#password'\)\.value=''/);
   assert.doesNotMatch(gestao, /localStorage\.setItem\([^)]*(?:email|password)/i);
 });

@@ -130,14 +130,17 @@
       if (!pending && data.profileStore) localStorage.setItem(key, JSON.stringify(data.profileStore));
     } catch (error) {
       if (error.reason === 'tenant_mismatch' || error.status === 401) { root.top.location.href = '/gestao'; return; }
-      connectionScreen('error');
-      return;
+      // A rede pode oscilar enquanto a página abre. Não bloqueie a pessoa em
+      // uma tela de erro: inicialize com a cópia local (sem apagá-la) e deixe
+      // a sincronização tentar novamente em segundo plano.
+      recovered = 'offline';
     }
     var script = document.createElement('script'); script.src = 'app.js';
     script.onload = function () {
       started = true;
       hideConnectionScreen();
-      if(recovered)note('A base do servidor foi recuperada. A cópia local anterior ficou preservada neste navegador.',false);
+      if(recovered===true)note('A base do servidor foi recuperada. A cópia local anterior ficou preservada neste navegador.',false);
+      if(recovered==='offline')note('Sem comunicação momentânea. Seus dados locais foram preservados e tentaremos sincronizar novamente automaticamente.',false,'transient');
       if (conflict) note('Há alterações locais pendentes e uma versão diferente no servidor. A cópia local foi preservada.', true);
       void flush(); timer = setInterval(poll, 5000);
     };

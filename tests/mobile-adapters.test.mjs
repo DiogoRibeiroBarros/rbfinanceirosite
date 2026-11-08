@@ -51,6 +51,17 @@ test('adaptador web carrega a nuvem antes do desktop e aplica alterações do ce
   assert.ok(requests.every(x => x.path.includes('tenantId=account-a')));
 });
 
+test('falha inicial de rede abre a base local sem bloquear a tela', async () => {
+  const r = runtime(), key = 'rb_gestao_financeira_profiles_v1_account-a';
+  r.root.localStorage.setItem(key, JSON.stringify(store('Cópia local')));
+  r.root.fetch = async () => { throw new Error('Rede indisponível'); };
+  new Script(read('web-sync.js')).runInContext(r.context); await tick();
+  assert.equal(r.scripts[0].src, 'app.js');
+  assert.equal(JSON.parse(r.root.localStorage.getItem(key)).profiles[0].name, 'Cópia local');
+  r.scripts[0].onload();
+  assert.match(r.nodes['rb-cloud-sync-note'].querySelector('p').textContent, /dados locais foram preservados/i);
+});
+
 test('conflitos e perda de conexão conservam o rascunho, inclusive após recarregar', async () => {
   const r = runtime(), key = 'rb_gestao_financeira_profiles_v1_account-a';
   r.root.fetch = async (_path, options) => options.method === 'PUT' ? { ok: false, status: 409, json: async () => ({ status: 'CONFLICT', message: 'Conflito' }) } : { ok: true, json: async () => ({ version: 1, profileStore: store('Servidor') }) };
