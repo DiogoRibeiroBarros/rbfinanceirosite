@@ -56,3 +56,11 @@ test('login financeiro exibe o novo slogan', () => {
   assert.match(gestao, /Crie seu espaço financeiro\.<br><span>Organize\. Alcance\. Conquiste\.<\/span>/);
   assert.match(gestao, /Cadastre-se gratuitamente, tenha seus dados protegidos/);
 });
+
+test('login começa sem credenciais próprias e permite o preenchimento pelo navegador', () => {
+  assert.match(gestao, /name="email"[^>]*autocomplete="username"[^>]*value=""/);
+  assert.match(gestao, /name="password"[^>]*autocomplete="current-password"[^>]*value=""/);
+  assert.match(gestao, /form\.onsubmit=async/);
+  assert.match(gestao, /pageshow[\s\S]*event\.persisted[\s\S]*form\.reset\(\)/);
+  assert.doesNotMatch(gestao, /localStorage\.setItem\([^)]*(?:email|password)/i);
+});
