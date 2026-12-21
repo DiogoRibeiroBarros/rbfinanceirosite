@@ -1,0 +1,221 @@
+/* Shared workspace, including the existing financial modules, settings and dialogs. */
+@font-face { font-family:"DM Sans";font-weight:100 1000;font-display:swap;src:url(/brand/fonts/dm-sans.woff2) format("woff2") }
+body.rb-finance[data-theme] {
+  --bg:#0a1322;--panel:#121f32;--panel-2:#1a2a40;--text:#eef4ff;--muted:#a8b8ce;
+  --line:#283a51;--line-strong:#41506a;--green:#54dab0;--red:#ff9294;--yellow:#ffd276;
+  --blue:#90baff;--action:#ffca50;--link:#99bbff;--plot-income:#77a7ff;--plot-expense:#ffc15b;
+  --rb-bg:var(--bg);--bg-soft:var(--panel-2);--rb-panel:var(--panel);--rb-panel-2:var(--panel-2);
+  --surface:var(--panel);--surface-2:var(--panel-2);--surface-3:var(--panel-2);
+  --rb-input:var(--panel);--rb-text:var(--text);--rb-muted:var(--muted);--rb-line:var(--line);
+  --rb-gold:var(--yellow);--rb-gold-bright:var(--yellow);--lime:var(--yellow);--lime-2:var(--yellow);
+  --rb-success:var(--green);--rb-danger:var(--red);--border:var(--line);--radius:16px;
+  --shadow:0 2px 4px #12244605;--space:clamp(20px,2.5vw,46px);--gap:clamp(14px,1.35vw,24px);
+  background:var(--bg);color:var(--text);margin:0;font:400 16px/1.45 "DM Sans",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;overflow:hidden;
+}
+body.rb-finance[data-theme="light"] {
+  --bg:#f4f6fa;--panel:#fff;--panel-2:#f3f6fb;--text:#15243d;--muted:#5f7088;--line:#e0e6ef;--line-strong:#cbd5e3;
+  --green:#087d63;--red:#c34153;--yellow:#875b07;--blue:#3159ab;--link:#2e58a1;
+  --plot-income:#376fe4;--plot-expense:#eda129;
+}
+.rb-icon { width:20px;height:20px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none;vertical-align:middle;pointer-events:none }
+.rb-finance :focus-visible { outline:3px solid var(--plot-income);outline-offset:2px }
+.rb-finance button { transition:background .15s,color .15s,border-color .15s;transform:none }
+.rb-finance button:hover { transform:none }
+.rb-finance button:disabled { opacity:.52;cursor:not-allowed }
+.rb-finance :is(button,input,textarea,select) { max-width:100% }
+.rb-finance :is(h1,h2,h3,p) { overflow-wrap:anywhere }
+.rb-finance #app-shell { display:grid;height:100dvh;min-height:0;overflow:hidden;grid-template-columns:clamp(226px,17.8vw,266px) minmax(0,1fr);transition:none }
+.rb-finance #app-shell .main { min-width:0;min-height:0;height:100%;overflow:hidden;display:flex;flex-direction:column }
+.rb-finance #app-shell #sidebar {
+  position:relative;width:100%;
+  --text:white;--muted:#b6c5dd;--line:#ffffff1b;height:100%;padding:22px 14px 14px;
+  display:flex;align-items:stretch;flex-flow:column nowrap;gap:18px;border:0;overflow:hidden;
+  background:linear-gradient(170deg,#102444,#0b1b34 46%,#0b192e);color:#d0daea;
+}
+#sidebar .sidebar-heading { display:flex;align-items:center;min-height:48px;gap:6px;padding:0 4px;border:0;flex:none }
+#sidebar .brand-logo-frame { display:flex;gap:10px;min-width:0;height:auto;flex:1 }
+#sidebar .brand-horizontal-logo { width:43px;height:43px;filter:none;object-fit:contain }
+#sidebar .rb-finance-brand-copy { gap:1px }
+#sidebar .rb-finance-brand-copy strong { font-weight:750;font-size:18px;letter-spacing:-.035em }
+#sidebar .rb-finance-brand-copy small { font-size:11px;color:#ffcf63;letter-spacing:.165em;font-weight:620 }
+#sidebar .sidebar-toggle,#app-shell .mobile-trigger { position:static;display:grid;place-items:center;flex:none;background:none;width:32px;height:36px;color:#bdc9df;border:0;box-shadow:none;padding:0;border-radius:8px }
+#sidebar .sidebar-toggle:hover,#sidebar .profile-switcher:hover,#sidebar .mobile-trigger:hover { background:#ffffff12;color:#fff }
+#app-shell .mobile-trigger,.nav-shade { display:none }
+#sidebar .sidebar-search { margin:2px 2px 0;background:#ffffff0a;border:1px solid #ffffff21;border-radius:10px;display:flex;gap:10px;align-items:center;padding:0 12px;color:#a6b7d2;min-height:42px;flex:none }
+#sidebar .sidebar-search:focus-within { border-color:#98b9ec }
+#sidebar .sidebar-search svg { width:17px }
+#nav-search,#nav-search:focus { background:none;box-shadow:none;font-size:14px;font-weight:400;border:0;padding:5px 0;line-height:1.4;outline:0;color:white }
+#sidebar #nav-search::placeholder { color:#b6c5dd }
+#sidebar .sidebar-navigation { display:flex;min-height:0;flex:1;width:100% }
+#sidebar #nav { display:flex;flex-direction:column;gap:21px;width:100%;padding:0 2px 8px;scrollbar-gutter:auto;scrollbar-width:thin;scrollbar-color:#ffffff26 transparent }
+#nav .nav-group { display:grid;gap:3px }
+#nav .nav-section-label { color:#93a6c3;font-size:11px;font-weight:650;letter-spacing:.125em;padding:3px 12px 6px;text-transform:uppercase }
+#nav .nav-btn { width:100%;min-height:41px;display:flex;align-items:center;gap:13px;padding:9px 12px;font-size:14px;line-height:1.3;font-weight:500;color:#cdD8e9;border:0;border-radius:9px;background:transparent;box-shadow:none }
+#nav .nav-btn svg { width:19px;height:19px }
+#nav .nav-btn:hover { color:white;background:#ffffff0c }
+#nav .nav-btn.active { color:#ffda7d;font-weight:680;background:#ffcc581b;box-shadow:none }
+#nav .nav-btn.active::after { content:'';width:4px;height:18px;border-radius:8px;background:#ffcb57;margin-left:auto }
+#sidebar .profile-switcher { margin:0;display:flex;align-items:center;width:100%;flex:none;gap:10px;border:0;border-top:1px solid #ffffff21;border-radius:0;background:none;padding:17px 8px 5px }
+#sidebar .profile-switcher .profile-avatar { background:#304669;color:#fff;border:1px solid #ffffff15;font-size:14px;font-weight:620 }
+#sidebar .profile-copy { color:white;gap:0;font-size:14px }
+#sidebar .profile-copy small { font-size:12px;color:#a9b9d1 }
+#sidebar .profile-switcher svg { width:17px;color:#b5c5de }
+@media(min-width:761px){
+  .rb-finance #app-shell.sidebar-collapsed #sidebar { padding-inline:12px }
+  #app-shell.sidebar-collapsed #sidebar .sidebar-heading { flex-direction:column;justify-content:center }
+  #app-shell.sidebar-collapsed #sidebar :is(.rb-finance-brand-copy,.sidebar-search,.profile-copy,.profile-switcher svg,.nav-section-label,.nav-label,.nav-btn.active::after) { display:none }
+  #app-shell.sidebar-collapsed #sidebar .nav-btn,#app-shell.sidebar-collapsed #sidebar .profile-switcher { justify-content:center;padding-inline:4px }
+  #app-shell.sidebar-collapsed #sidebar .nav-btn.active::after { display:none }
+  #app-shell.sidebar-collapsed #nav .nav-group + .nav-group { padding-top:12px;border-top:1px solid #ffffff21 }
+  #app-shell.sidebar-collapsed #nav { gap:12px }
+}
+.rb-finance #app-shell .topbar { display:flex;align-items:center;flex-flow:row nowrap;gap:14px;background:var(--bg);min-height:auto;padding:28px var(--space) 24px;width:min(100%,1730px);margin:0 auto;border:0;flex:none }
+.heading-copy { flex:1;min-width:0 }
+.rb-finance #screen-title { font-size:clamp(26px,2.1vw,36px);font-weight:730;line-height:1.22;letter-spacing:-.045em;color:var(--text);margin:0 }
+.rb-finance #screen-subtitle { font-size:14px;line-height:1.4;font-weight:400;color:var(--muted);margin:5px 0 0 }
+#app-shell .topbar-actions,.rb-period { display:flex;align-items:center;gap:12px;flex:none }
+#app-shell .rb-period,.mode-button { background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:11px;gap:0;color:var(--text);height:44px }
+.mode-button,.rb-period button { display:inline-flex;align-items:center;justify-content:center;padding:0 9px }
+.mode-button { width:44px;color:var(--muted) }
+.rb-period button { font-size:14px;border:0;border-radius:8px;background:transparent;color:var(--muted);height:100%;font-weight:600 }
+.rb-period svg { width:17px;height:17px }
+#month-label { color:var(--text);gap:9px;padding:0 6px }
+.rb-period button:hover,.mode-button:hover { background:var(--panel-2);color:var(--link) }
+.rb-finance #content { flex:1;min-height:0;width:min(100%,1730px);margin:0 auto;overflow:auto;overscroll-behavior:contain;height:auto;padding:1px var(--space) 46px;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent }
+#app-shell .rb-cloud-sync-note { margin:12px var(--space) 0;padding:14px 18px;font-size:14px }
+#app-shell .rb-cloud-sync-note p { margin:0 }
+.rb-finance[data-theme] :is(.card,.metric-card,.filter-bar,.loan-portfolio-summary,.modal,.rb-account-dialog,.rb-commercial-card) { background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0 }
+.rb-finance[data-theme] :is(.card,.metric-card) { padding:clamp(17px,1.5vw,24px) }
+.rb-finance .grid { gap:var(--gap) }
+.rb-finance .grid>* { min-width:0 }
+.rb-finance .grid-2 { grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)) }
+.rb-finance .metric-card { min-height:110px;display:grid;align-content:center;gap:6px }
+.rb-finance .metric-label { font-size:14px;font-weight:550;text-transform:none;letter-spacing:0;color:var(--muted) }
+.rb-finance .metric-value { font-size:clamp(20px,1.65vw,28px);font-weight:720;letter-spacing:-.04em;overflow-wrap:anywhere;margin:0;line-height:1.2 }
+.rb-finance .card-title { font-weight:680;font-size:18px;letter-spacing:-.026em;line-height:1.3 }
+.rb-finance :is(.card-subtitle,.item-subtitle,.modal-desc,.form-note,.muted,.setting-row small,.loan-summary-main>small) { font-size:14px;color:var(--muted);line-height:1.48 }
+.rb-finance .card-header,.rb-finance .toolbar,.rb-finance .toolbar-left,.rb-finance .toolbar-right { flex-wrap:wrap;gap:12px;min-width:0 }
+.rb-finance :is(.toolbar,.card-header,.grid,.filter-bar) { margin-bottom:var(--gap) }
+.rb-finance .list { gap:0;max-height:none }
+.rb-finance[data-theme] .item { padding:15px 0;border:0;background:transparent;border-bottom:1px solid var(--line);border-radius:0;gap:15px;min-width:0;flex-wrap:wrap }
+.rb-finance .item:last-child { border-bottom:0 }
+.rb-finance .item-main { min-width:min(175px,100%);flex:1;overflow-wrap:anywhere }
+.rb-finance .item-title { font-size:15px;font-weight:650;color:var(--text);white-space:normal }
+.rb-finance .item-subtitle { margin-top:4px;display:block;overflow-wrap:anywhere }
+.rb-finance .row,.rb-finance .actions { min-width:0;gap:9px;flex-wrap:wrap }
+.rb-finance[data-theme] :is(.secondary-btn,.primary-btn,.lime-btn,.yellow-btn,.danger-btn,.success-btn,.settings-tab) {
+  padding:10px 15px;border-radius:10px;border:1px solid var(--line-strong);background:var(--panel);font-weight:620;font-size:14px;color:var(--text);
+  min-height:42px;display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1.35;box-shadow:none;text-align:center;
+}
+.rb-finance[data-theme] :is(.secondary-btn:hover,.settings-tab:hover,.secondary-btn.is-active,.secondary-btn[aria-pressed="true"]) { background:var(--panel-2);border-color:var(--line-strong);color:var(--link) }
+.rb-finance[data-theme] :is(.primary-btn,.lime-btn,.yellow-btn,.settings-tab.active) { background:var(--action);border-color:var(--action);color:#172237 }
+.rb-finance[data-theme] :is(.primary-btn,.lime-btn,.yellow-btn):hover { background:#ffc135;border-color:#ffc135 }
+.rb-finance[data-theme] .danger-btn { color:var(--red);background:color-mix(in srgb,var(--red) 8%,var(--panel));border-color:transparent }
+.rb-finance[data-theme] .success-btn { color:var(--green);background:color-mix(in srgb,var(--green) 9%,var(--panel));border-color:transparent }
+.rb-finance :is(.danger-btn,.success-btn):hover { border-color:currentColor }
+.rb-finance .item :is(.secondary-btn,.danger-btn,.success-btn,.lime-btn) { padding:7px 11px;min-height:36px }
+.rb-finance .pill { border-radius:7px;padding:5px 10px;font-size:12px;letter-spacing:0 }
+.rb-finance #quick-entry { height:44px;padding-inline:17px;white-space:nowrap }
+.rb-finance[data-theme] :is(.empty,.profile-option,.profile-photo-editor,.permission-module-card,.remote-access-block,.setting-row,.home-share,.loan-mode-option,.backup-status,.invoice-line,.commercial-account-summary>div,.commercial-account-head,.category-management-item,.commercial-avatar,.modal-close) { background:var(--panel-2);border-color:var(--line);color:var(--text);box-shadow:none }
+.rb-finance .empty { border:1px dashed var(--line-strong);padding:38px 16px }
+.rb-finance .empty-icon svg { width:32px;height:32px;color:var(--link);margin-bottom:10px }
+.rb-finance .empty p { font-size:14px }
+.rb-finance .filter-bar { padding:16px;display:flex;flex-wrap:wrap;gap:14px;align-items:end }
+.rb-finance .filter-field { flex:1 1 198px;min-width:0;grid-template-columns:minmax(0,1fr) }
+.rb-finance :is(.field label,.filter-field>span,.fi-field>span) { color:var(--muted);font-size:14px;font-weight:560;letter-spacing:0;text-transform:none }
+.rb-finance[data-theme] :is(.search,.input,.select,.textarea) { background:var(--panel);color:var(--text);border:1px solid var(--line-strong);border-radius:10px;min-height:43px;min-width:0;font-size:15px;padding:10px 12px }
+.rb-finance[data-theme] select.select { appearance:none;padding-right:32px;background-image:url("data:image/svg+xml,%3Csvg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238395ab' stroke-width='2.4' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='m5 9 7 7 7-7'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center }
+.rb-finance :is(.field,.form-grid,.filter-field,.settings-container,.settings-content,.settings-fields,.settings-section,.commercial-account-head,.commercial-account-head>div) { min-width:0 }
+.rb-finance .settings-icon { background:var(--panel-2);color:var(--link) }
+.rb-finance .settings-tabs { gap:8px;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent }
+.rb-finance .institution-row .item-main { display:grid;gap:3px }
+.rb-finance .bank-account-card { background:var(--panel);border-color:var(--line);border-radius:var(--radius);padding:20px }
+.rb-finance .bank-account-card :is(header span,footer,.account-balance span,.account-credit-grid span) { font-size:13px }
+.rb-finance .bank-account-card :is(header>div,footer,.account-credit-grid span,.account-balance) { min-width:0;overflow-wrap:anywhere }
+.rb-finance .bank-account-card footer { flex-wrap:wrap }
+.rb-finance .account-credit-grid span { background:var(--panel-2) }
+.rb-finance .account-balance strong { font-size:26px }
+.rb-finance .modal,.rb-finance .filter-bar { scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent }
+.rb-finance .commercial-account-summary strong { color:var(--text) }
+.rb-finance .metric-value.muted { font-size:clamp(20px,1.65vw,28px) }
+.rb-finance .help-number { background:var(--link);color:var(--panel) }
+.rb-finance :is(.filter-field,.fi-field) select { text-overflow:ellipsis }
+.rb-finance #app-shell #month-label,.rb-finance #app-shell #theme-toggle { transition:none }
+.rb-finance .card .filter-bar { box-shadow:none;background:var(--panel-2) }
+.rb-finance .settings-heading,.rb-finance .commercial-account-head { gap:16px;flex-wrap:wrap }
+.rb-finance .rb-commercial-card { width:100%;margin-top:0 }
+.rb-finance .commercial-account-head,.rb-finance .commercial-account-summary>div,.rb-finance .profile-option { border-radius:12px }
+.rb-finance .commercial-plan { color:var(--yellow) }
+.rb-finance .commercial-account-actions { display:flex;gap:10px;flex-wrap:wrap }
+.rb-finance .commercial-message:not(:empty) { color:var(--text) }
+.rb-finance .modal-backdrop { background:rgba(8,21,43,.56);backdrop-filter:blur(4px);padding:16px }
+.rb-finance[data-theme] .modal { box-shadow:0 24px 80px #07112629;max-height:93dvh;overflow:auto;padding:26px }
+.rb-finance .modal h2 { font-size:23px;letter-spacing:-.035em;font-weight:700 }
+.rb-finance .modal-close { display:grid;place-items:center;padding:0 }
+.rb-finance #choose-month { display:grid;gap:18px;margin-top:16px }
+.rb-finance .modal.report-modal { padding:0 }
+.rb-finance .report-popup-toolbar { background:var(--panel);color:var(--text);border-color:var(--line);flex-wrap:wrap }
+.rb-finance .report-brand { flex-wrap:wrap }
+.rb-finance .rb-connection-screen { background:#0c1b33;color:#fff }
+.rb-finance .rb-connection-card { box-shadow:none;border:0;background:transparent }
+.rb-finance .rb-connection-mark { color:var(--action) }
+.rb-finance .toast { background:#112643;color:#fff;border-radius:12px;box-shadow:0 8px 42px #05112e35;max-width:min(400px,92vw) }
+@media(min-width:761px) and (max-width:1080px) {
+  .rb-finance #app-shell { grid-template-columns:212px minmax(0,1fr) }
+  #app-shell .heading-copy { flex-basis:60% }
+  .rb-finance #app-shell .topbar { flex-wrap:wrap;gap:12px }
+  #app-shell .topbar-actions { order:3;width:100%;justify-content:space-between }
+  #app-shell .topbar-actions:has(.rb-period[hidden]+button[hidden]) { display:none }
+  #sidebar .rb-finance-brand-copy strong { font-size:16px }
+  #sidebar .sidebar-heading { gap:3px;padding:0 }
+  #sidebar .brand-logo-frame { gap:6px }
+}
+@media(max-width:760px) {
+  body.rb-finance[data-theme] { --space:16px;--gap:14px;--radius:14px }
+  .rb-finance #app-shell { grid-template-columns:0 minmax(0,1fr)!important }
+  .rb-finance #app-shell:not(.mobile-sidebar-open) #sidebar { display:none }
+  .rb-finance #app-shell.mobile-sidebar-open #sidebar { position:fixed;inset:0 auto 0 0;width:min(320px,88vw);z-index:40;overflow:hidden;padding:16px 14px;flex-direction:column }
+  #app-shell.mobile-sidebar-open .nav-shade { display:block;position:fixed;inset:0;background:#09142680;z-index:35 }
+  #app-shell .mobile-trigger { display:grid }
+  #app-shell #open-nav { color:var(--text);width:36px }
+  #app-shell #open-nav svg { width:24px;height:24px }
+  #sidebar .sidebar-toggle { display:none }
+  #sidebar .profile-copy { display:grid }
+  #sidebar .nav-group .nav-btn { gap:14px;min-height:45px }
+  #sidebar .nav-section-label { display:block }
+  .rb-finance #app-shell .topbar { flex-wrap:wrap;padding:16px var(--space);gap:10px }
+  #screen-subtitle { display:none }
+  #app-shell .heading-copy { flex-basis:55% }
+  .rb-finance #screen-title { font-size:22px }
+  .mode-button { width:38px;height:38px }
+  #app-shell .topbar-actions { width:100%;order:3;gap:10px;justify-content:space-between }
+  #app-shell .topbar-actions:has(.rb-period[hidden]+button[hidden]) { display:none }
+  #app-shell .rb-period { flex:1;justify-content:space-between }
+  #app-shell #quick-entry { padding:0 10px;gap:5px;font-size:13px }
+  .rb-period button { font-size:13px;padding:0 6px }
+  #month-label { padding:0;gap:4px }
+  #month-label svg { display:none }
+  #content .card { padding:16px }
+  #content .toolbar>* { flex:1 1 auto }
+  .rb-finance .toolbar .search,.rb-finance .toolbar-left,.rb-finance .toolbar-right { width:100% }
+  .rb-finance .toolbar-right { justify-content:flex-start }
+  .rb-finance .metric-card { min-height:94px;padding:14px }
+  .rb-finance .grid-3,.rb-finance .grid-4,.rb-finance .grid-5 { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .rb-finance .grid>:last-child:nth-child(odd) { grid-column:1/-1 }
+  .rb-finance .settings-tabs { display:flex;flex-wrap:wrap;overflow:visible;padding:0 }
+  .rb-finance .settings-tab { flex:1 1 auto;white-space:normal }
+  .rb-finance .setting-row { flex-wrap:wrap }
+  .rb-finance .modal-backdrop { padding:9px }
+  .rb-finance[data-theme] .modal { padding:19px;max-height:96dvh }
+  .rb-finance .modal .form-grid { grid-template-columns:minmax(0,1fr) }
+  .rb-finance[data-theme] :is(.search,.input,.select,.textarea) { font-size:16px }
+}
+@media(max-width:380px) {
+  #app-shell .topbar-actions:has(#quick-entry:not([hidden])) { display:grid;grid-template-columns:1fr }
+  .rb-finance #screen-title { font-size:20px }
+  .rb-finance .metric-value,.rb-finance .metric-value.muted { font-size:17px }
+}
+@media(prefers-reduced-motion:reduce) {
+  .rb-finance * { transition:none!important;animation:none!important;scroll-behavior:auto!important }
+}

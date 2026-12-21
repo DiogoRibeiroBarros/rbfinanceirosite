@@ -1,17 +1,177 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#060d18"><title>RB Gestão Financeira • Acesso</title><link rel="icon" type="image/x-icon" href="/brand/rb-finance.ico?v=0.1.3"><link rel="apple-touch-icon" href="/brand/rb-symbol.png"><link rel="manifest" href="/brand/site.webmanifest"><style>
-:root{--bg:#080b0a;--panel:#151b18;--line:#303a33;--text:#f4f7f2;--muted:#aab7ad;--lime:#b7ff38;--red:#ff8989}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -10%,#20331b,transparent 38%),var(--bg);color:var(--text);font:15px Inter,system-ui,sans-serif;min-height:100vh}.shell{min-height:100vh;display:grid;place-items:center;padding:28px}.card{width:min(520px,100%);background:#151b18f2;border:1px solid var(--line);border-radius:24px;padding:34px;box-shadow:0 24px 80px #0009}.brand{display:flex;align-items:center;gap:14px;color:var(--lime);font-weight:900;letter-spacing:.04em;margin-bottom:28px}.brand img{width:55px;height:55px;object-fit:contain;border-radius:15px}.eyebrow{text-transform:uppercase;letter-spacing:.14em;color:var(--lime);font-size:11px;font-weight:900}.card h1{font-size:30px;margin:10px 0}.muted{color:var(--muted);line-height:1.55}label{display:block;color:#c0ccc2;font-size:12px;margin:18px 0 7px}input{width:100%;padding:14px;border-radius:11px;border:1px solid var(--line);background:#222a26;color:var(--text);outline:0}input:focus{border-color:var(--lime);box-shadow:0 0 0 3px #b7ff3822}.btn{width:100%;padding:14px;border:0;border-radius:11px;font-weight:900;cursor:pointer;margin-top:20px;background:#29312d;color:var(--text)}.primary{background:var(--lime);color:#0a0e0b}.link{background:none;color:var(--lime);margin-top:16px}.error{margin-top:14px;padding:11px;border-radius:10px;background:#51272b;color:#ffd7d7;font-weight:800}.app-shell{height:100vh;display:flex;flex-direction:column}.frame{border:0;flex:1;width:100%;height:100vh;background:#080b0a}.hidden{display:none!important}
-</style><link rel="stylesheet" href="/brand/rb-brand.css"></head>
-<body class="rb-access"><section id="auth" class="shell"><aside class="rb-access-hero"><div class="rb-site-brand"><img src="/brand/rb-symbol.png" class="rb-official-icon" alt="Símbolo oficial RB Gestão"><div><strong>RB Gestão</strong><small>Gestão financeira</small></div></div><div class="eyebrow">SEU ESPAÇO FINANCEIRO</div><h2>Sua vida financeira.<br><span>No seu controle.</span></h2><p>Organize contas, lançamentos e compromissos em um ambiente feito para acompanhar suas finanças.</p><div class="rb-access-benefits"><div class="rb-access-benefit"><b>01</b><span>Uma conta para acessar seu espaço</span></div><div class="rb-access-benefit"><b>02</b><span>Seus dados separados das outras contas</span></div><div class="rb-access-benefit"><b>03</b><span>Importação da base do aplicativo Windows</span></div></div></aside><form id="auth-form" class="card" autocomplete="on" novalidate><div class="eyebrow" id="mode-label">ACESSO DO CLIENTE</div><h1 id="form-title">Entrar na sua conta</h1><p class="muted" id="form-help">Cada conta possui seu próprio espaço financeiro, separado dos demais usuários.</p><div id="name-wrap" class="hidden"><label for="name">Nome</label><input id="name" name="name" autocomplete="name" value=""></div><label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="username" value="" required><label for="password">Senha</label><input id="password" name="password" type="password" minlength="8" autocomplete="current-password" value="" required><button class="btn primary" id="submit" type="submit">Entrar</button><button class="btn link" id="toggle" type="button">Ainda não tenho conta</button><div id="error" class="error hidden" role="alert"></div><p class="rb-access-footer">RB Gestão Financeira · Acesso à sua conta</p></form></section><section id="app" class="app-shell hidden"><iframe id="frame" class="frame" title="RB Gestão Financeira"></iframe></section><script>
-const $=s=>document.querySelector(s),auth=$('#auth'),app=$('#app'),form=$('#auth-form'),error=$('#error');let register=false;const tokenKey='rb_gestao_auth_token';
-function message(text){error.textContent=text;error.classList.toggle('hidden',!text)}function setMode(){register=!register;$('#mode-label').textContent=register?'NOVA CONTA':'ACESSO DO CLIENTE';$('#form-title').textContent=register?'Criar sua conta':'Entrar na sua conta';$('#form-help').textContent=register?'Cadastre nome, e-mail e senha. Seus dados ficarão isolados em um tenant próprio.':'Cada conta possui seu próprio espaço financeiro, separado dos demais usuários.';$('#name-wrap').classList.toggle('hidden',!register);$('#name').required=register;$('#password').autocomplete=register?'new-password':'current-password';$('#submit').textContent=register?'Criar conta':'Entrar';$('#toggle').textContent=register?'Já tenho uma conta':'Ainda não tenho conta';message('')}
-async function request(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'Não foi possível concluir o acesso.');return data}
-function openSession(data){localStorage.setItem(tokenKey,data.token);auth.classList.add('hidden');app.classList.remove('hidden');$('#frame').src='/app-clone/?tenant='+encodeURIComponent(data.user.tenantId)}
-form.onsubmit=async e=>{e.preventDefault();message('');const input={email:$('#email').value,password:$('#password').value};if(register)input.name=$('#name').value;try{openSession(await request(register?'/api/v1/auth/register':'/api/v1/auth/login',input))}catch(err){message(err.message)}};$('#toggle').onclick=setMode;
-function resetLoginFields(){form.reset();message('');window.setTimeout(function(){if(!$('#email').value)$('#password').value='';},0)}
-window.addEventListener('pageshow',resetLoginFields);
-if(localStorage.getItem(tokenKey)){fetch('/api/v1/me',{headers:{authorization:'Bearer '+localStorage.getItem(tokenKey)}}).then(r=>r.ok?r.json():null).then(user=>{if(!user){localStorage.removeItem(tokenKey);return}auth.classList.add('hidden');app.classList.remove('hidden');$('#frame').src='/app-clone/?tenant='+encodeURIComponent(user.tenantId)}).catch(()=>{})}
-</script><script>
-const heroTitle=document.querySelector('.rb-access-hero h2');if(heroTitle)heroTitle.innerHTML='Crie seu espaço financeiro.<br><span>Organize. Alcance. Conquiste.</span>';const heroCopy=document.querySelector('.rb-access-hero>p');if(heroCopy)heroCopy.textContent='Cadastre-se gratuitamente, tenha seus dados protegidos e acompanhe suas finanças de onde estiver.';
-</script></body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1b34">
+  <title>RB Gestão Financeira • Acesso</title>
+  <link rel="icon" type="image/x-icon" href="/brand/rb-finance.ico?v=0.1.3">
+  <link rel="apple-touch-icon" href="/brand/rb-symbol.png">
+  <link rel="manifest" href="/brand/site.webmanifest">
+  <link rel="stylesheet" href="/brand/rb-brand.css">
+  <link rel="stylesheet" href="/brand/access.css">
+</head>
+<body class="rb-access">
+  <main id="auth">
+    <aside class="cover">
+      <div class="identity">
+        <img src="/brand/rb-symbol.png" alt="Símbolo oficial RB Gestão" width="56" height="56">
+        <div>RB Gestão<small>Financeira</small></div>
+      </div>
+      <div class="intro" id="sign-in-copy">
+        <h2>Seu dinheiro<br>em <span>perspectiva.</span></h2>
+        <p>Acompanhe o que entrou, o que saiu e o que ainda vai vencer. Veja os detalhes de cada mês nos relatórios.</p>
+      </div>
+      <div class="intro" id="sign-up-copy" hidden>
+        <h2>Crie seu espaço financeiro.<br><span>Organize. Alcance. Conquiste.</span></h2>
+        <p>Cadastre-se gratuitamente, tenha seus dados protegidos e acompanhe suas finanças de onde estiver.</p>
+      </div>
+      <svg aria-hidden="true" class="tide" viewBox="0 0 740 465" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="gold" x1="0" y1="1" x2="1" y2="0">
+            <stop stop-color="#a87729"/><stop offset=".42" stop-color="#ffda82"/>
+            <stop offset=".7" stop-color="#e6ae44"/><stop offset="1" stop-color="#ffedba"/>
+          </linearGradient>
+          <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+            <stop stop-color="#80bfff"/><stop offset="1" stop-color="#174789"/>
+          </linearGradient>
+        </defs>
+        <g id="curves" fill="none"></g>
+        <path d="M-20 386 C140 380 125 191 334 211 S550 222 762 18" fill="none" stroke="url(#gold)" stroke-width="3"/>
+        <g stroke="#f9ce65" fill="#10223d" stroke-width="4">
+          <circle cx="334" cy="211" r="7"/><circle cx="600" cy="158" r="7" id="peak"/>
+        </g>
+      </svg>
+    </aside>
+    <div class="access-panel">
+      <form id="auth-form" autocomplete="on">
+        <h1 id="form-title">Entrar na sua conta</h1>
+        <p id="form-help">Acesse o RB Gestão com seu e-mail e senha.</p>
+        <div id="name-wrap" hidden>
+          <label for="name">Nome</label>
+          <div class="control">
+            <svg aria-hidden="true"><use href="/brand/interface.svg#user"/></svg>
+            <input id="name" disabled name="name" autocomplete="name" minlength="2" maxlength="120" placeholder="Seu nome">
+          </div>
+        </div>
+        <label for="email">E-mail</label>
+        <div class="control">
+          <svg aria-hidden="true"><use href="/brand/interface.svg#mail"/></svg>
+          <input id="email" name="email" type="email" autocomplete="username" value="" required placeholder="voce@exemplo.com">
+        </div>
+        <label for="password">Senha</label>
+        <div class="control">
+          <svg aria-hidden="true"><use href="/brand/interface.svg#lock"/></svg>
+          <input id="password" name="password" type="password" minlength="8" autocomplete="current-password" value="" required placeholder="Sua senha">
+          <button type="button" aria-label="Mostrar senha" aria-pressed="false" id="reveal">
+            <svg aria-hidden="true"><use href="/brand/interface.svg#eye"/></svg>
+          </button>
+        </div>
+        <div id="error" role="alert" hidden></div>
+        <button id="submit" type="submit">Entrar</button>
+        <p class="create"><span id="prompt">Ainda não tem conta?</span> <button id="toggle" type="button">Criar conta</button></p>
+      </form>
+      <footer><a href="/legal/terms">Termos de uso</a><span aria-hidden="true">·</span><a href="/legal/privacy">Privacidade</a></footer>
+    </div>
+  </main>
+  <section id="app" hidden>
+    <iframe id="frame" title="RB Gestão Financeira"></iframe>
+  </section>
+  <script>
+    const $ = selector => document.querySelector(selector);
+    const form = $('#auth-form'), tokenKey = 'rb_gestao_auth_token';
+    let register = false, busy = false;
+    function message(text) {
+      $('#error').textContent = text;
+      $('#error').hidden = !text;
+    }
+    function showPassword(show) {
+      $('#password').type = show ? 'text' : 'password';
+      $('#reveal').setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha');
+      $('#reveal').setAttribute('aria-pressed', String(show));
+      $('#reveal use').setAttribute('href', '/brand/interface.svg#' + (show ? 'off' : 'eye'));
+    }
+    function setBusy(value) {
+      busy = value;
+      $('#submit').disabled = $('#toggle').disabled = value;
+      $('#submit').textContent = value ? (register ? 'Criando conta…' : 'Entrando…') : (register ? 'Criar conta' : 'Entrar');
+    }
+    function setMode() {
+      register = !register;
+      $('#sign-in-copy').hidden = register;
+      $('#sign-up-copy').hidden = !register;
+      $('#form-title').textContent = register ? 'Criar sua conta' : 'Entrar na sua conta';
+      $('#form-help').textContent = register ? 'Informe seus dados para começar gratuitamente.' : 'Acesse o RB Gestão com seu e-mail e senha.';
+      $('#name-wrap').hidden = $('#name').disabled = !register;
+      $('#name').required = register;
+      $('#password').autocomplete = register ? 'new-password' : 'current-password';
+      $('#password').placeholder = register ? 'Pelo menos 8 caracteres' : 'Sua senha';
+      $('#password').value = '';
+      $('#prompt').textContent = register ? 'Já tem uma conta?' : 'Ainda não tem conta?';
+      $('#toggle').textContent = register ? 'Entrar' : 'Criar conta';
+      message('');
+      showPassword(false);
+      setBusy(false);
+      $(register ? '#name' : '#email').focus();
+    }
+    function enter(user) {
+      $('#auth').hidden = true;
+      $('#app').hidden = false;
+      $('#frame').src = '/app-clone/?tenant=' + encodeURIComponent(user.tenantId);
+      form.reset();
+      showPassword(false);
+    }
+    form.onsubmit=async e=>{e.preventDefault();
+      if (busy) return;
+      message('');
+      const input = {email: $('#email').value.trim(), password: $('#password').value};
+      if (register) input.name = $('#name').value.trim();
+      setBusy(true);
+      try {
+        const response = await fetch('/api/v1/auth/' + (register ? 'register' : 'login'), {
+          method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(input)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.token || !data.user?.tenantId) {
+          message(data.error || 'Não foi possível concluir o acesso. Tente novamente.');
+          return;
+        }
+        localStorage.setItem(tokenKey, data.token);
+        enter(data.user);
+      } catch {
+        message('Falha ao conectar. Verifique a conexão e tente novamente.');
+      } finally { setBusy(false); }
+    };
+    $('#toggle').onclick = setMode;
+    $('#reveal').onclick = () => showPassword($('#password').type === 'password');
+    function resetLoginFields(){form.reset();message('');
+      showPassword(false);
+      window.setTimeout(function(){
+        if(!$('#email').value)$('#password').value='';
+      },0);
+    }
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && !$('#app').hidden) return location.reload();
+      resetLoginFields();
+    });
+    const session = localStorage.getItem(tokenKey);
+    if (session) {
+      fetch('/api/v1/me', {headers:{authorization:'Bearer ' + session}}).then(async response => {
+        const user = response.ok ? await response.json() : null;
+        if (busy || localStorage.getItem(tokenKey) !== session) return;
+        if (user?.tenantId) enter(user);
+        else if (response.status === 401) localStorage.removeItem(tokenKey);
+      }).catch(() => {});
+    }
+    const curves = [];
+    for (let i = 1; i <= 55; i++) {
+      curves.push(`<path stroke="url(#gold)" opacity="${.64 - i * .011}" d="M-20 ${386-i*2.4} C140 ${380-i*1.5} 125 ${191+i*2.4} 334 ${211+i*3.2} S550 ${222-i*1.8} 762 ${18+i*5}"/>`);
+      curves.push(`<path stroke="url(#blue)" opacity="${.42 - i * .007}" d="M-10 ${122+i*6.4} C230 ${145+i*5} 320 ${525-i*1.1} 750 ${150+i*4.6}"/>`);
+    }
+    $('#curves').innerHTML = curves.join('');
+    const trend = $('.tide > path'), peak = trend.getPointAtLength(trend.getTotalLength() * .78);
+    $('#peak').setAttribute('cx', peak.x);
+    $('#peak').setAttribute('cy', peak.y);
+  </script>
+</body>
+</html>
