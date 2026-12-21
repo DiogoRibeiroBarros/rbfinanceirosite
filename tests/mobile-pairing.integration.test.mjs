@@ -8,7 +8,7 @@ import { Script } from 'node:vm';
 
 const base = process.env.RB_ACCOUNT_TEST_URL;
 if (base && !['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) throw new Error('Testes de pareamento só podem escrever no Worker local.');
-const headers = { 'content-type': 'application/json', 'X-RB-Mobile-Client': '2', 'cf-connecting-ip': '2001:db8:' + randomUUID().replaceAll('-', '').slice(0, 12) };
+const headers = { connection: 'close', 'content-type': 'application/json', 'X-RB-Mobile-Client': '2', 'cf-connecting-ip': '2001:db8:' + randomUUID().replaceAll('-', '').slice(0, 12) };
 function localSql(sql) {
   return JSON.parse(execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'rbfinanceiro-prod', '--local', '--command', sql, '--json'], { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'pipe' }).toString());
 }
@@ -16,7 +16,7 @@ async function api(path, token, data, method, extra = {}) {
   const response = await fetch(base + path, { method: method || (data === undefined ? 'GET' : 'POST'), headers: { ...headers, ...(token ? { authorization: 'Bearer ' + token } : {}), ...extra }, body: data === undefined ? undefined : JSON.stringify(data) });
   return { status: response.status, headers: response.headers, data: (response.headers.get('content-type') || '').includes('json') ? await response.json() : await response.text() };
 }
-const store = (label) => ({ profiles: [{ id: 'main', name: label, role: 'admin' }], activeProfileId: 'main', sharedData: { entries: [{ id: 'entry', title: label, amount: 100 }] } });
+const store = (label) => ({ profiles: [{ id: 'main', name: label, role: 'administrator', data: {} }], activeProfileId: 'main', sharedData: { entries: [{ id: 'entry', title: label, amount: 100 }] } });
 
 test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { skip: !base }, async (t) => {
   const suffix = randomUUID();
@@ -81,6 +81,8 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     const page = await api('/mobile', null, undefined, undefined, { cookie });
     assert.equal(page.status, 200);
     assert.match(page.data, /rb-mobile-state/);
+    assert.match(page.data, /src="insights\.js"/);
+    assert.match(page.data, /href="workspace\.css"/);
     assert.match(page.data, /mobile-client\.js/);
     assert.match(page.data, /src="app\.js"/);
     assert.doesNotMatch(page.data, /web-sync\.js|web-account-service\.js|web-adapter\.js/);
@@ -138,6 +140,9 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     state.bankAccounts = [{ id: 'bank', name: 'Conta', initialBalanceCents: 200000 }];
     state.cardTransactions = [{ id: 'purchase', cardId: 'card', amount: 1000, date: '10/02/2026', installments: 1, billingMonthOffset: 0 }];
     const financed = core.applyInvoiceOperation(state, 'card', '2026-02', { mode: 'Parcelamento', amount: 1000, installments: 3, interestPercent: 10, date: '20/02/2026' });
+    // Cartão e compra juntos excedem o limite gratuito. Apenas o usuário sintético local usa o plano Pro.
+    assert.match(a.user.userId, /^[a-f0-9-]{36}$/);
+    localSql(`UPDATE users SET plan='PRO' WHERE id='${a.user.userId}'`);
     const webStore = { ...store('Conta com fatura'), sharedData: financed };
     const current = (await api('/api/v1/mobile-access/store', a.token)).data;
     const saved = await api('/api/v1/mobile-access/store', a.token, { operationId: randomUUID(), baseVersion: current.version, profileStore: webStore }, 'PUT');
@@ -156,7 +161,7 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
   });
   await t.test('base vazia nunca substitui dados existentes e cada versão tem cópia isolada',async()=>{
     const before=(await api('/api/v1/mobile-access/store',a.token)).data;
-    const empty={profiles:[{id:'blank',name:'Vazio'}],sharedData:{entries:[],cards:[],bankAccounts:[]}};
+    const empty={profiles:[{id:'main',name:'Vazio',data:{}}],sharedData:{entries:[],cards:[],bankAccounts:[]}};
     const result=await api('/v2/sync/push',paired.token,{deviceId:paired.deviceId,operations:[operation(empty,before.version)]});
     assert.equal(result.data.results[0].status,'CONFLICT');assert.equal(result.data.results[0].reason,'data_protected');
     assert.equal((await api('/api/v1/import/desktop',a.token,{format:'rb-gestao-profiles-v1',profileStore:empty})).status,409);
@@ -198,6 +203,7 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     assert.equal((await api('/v2/mobile/pair/request', null, { code }, undefined, { 'content-type': 'text/plain' })).status, 415);
   });
   await t.test('expiração e função de operador são verificadas no servidor', async () => {
+    // Cartão e compra juntos excedem o limite gratuito. Apenas o usuário sintético local usa o plano Pro.
     assert.match(a.user.userId, /^[a-f0-9-]{36}$/);
     assert.match(denied.requestId, /^[A-Za-z0-9_-]{43}$/);
     localSql(`UPDATE mobile_pairing_codes SET expires_at='2000-01-01T00:00:00.000Z' WHERE user_id='${a.user.userId}'; UPDATE mobile_pairing_requests SET expires_at='2000-01-01T00:00:00.000Z' WHERE id='${denied.requestId}';`);
@@ -208,4 +214,33 @@ test('APK v2: pareamento, aprovação, sessão e dados isolados no D1 local', { 
     assert.equal((await api('/api/v1/mobile-access/code', b.token, {})).status, 403);
     assert.equal((await api('/api/v1/mobile-access/requests/' + pending.requestId, b.token, { approved: true })).status, 403);
   });
+});
+
+test('o primeiro lançamento de uma conta nova sincroniza e aparece no relatório', { skip: !base }, async () => {
+  const user = await api('/api/v1/auth/register', null, {
+    name:'Perfil de teste', email:`reports-${randomUUID()}@example.test`, password:'Local-Reports-123!'
+  });
+  assert.ok(user.data.token);
+  const context = { console };
+  for (const file of ['services/permission-service.js', 'insights.js', 'app.js']) {
+    const path = new URL('../public/app-clone/' + file, import.meta.url);
+    new Script(readFileSync(path, 'utf8'), { filename:file }).runInNewContext(context);
+  }
+  const { RBFinanceCore: core, RBInsights: reports } = context;
+  const profileStore = core.createProfileStoreFromLegacy(null);
+  const endpoint = '/api/v1/mobile-access/store';
+  const save = version => api(endpoint, user.data.token, { operationId:randomUUID(), baseVersion:version, profileStore }, 'PUT');
+  const initial = await save((await api(endpoint, user.data.token)).data.version);
+  assert.equal(initial.status, 200);
+  profileStore.sharedData.entries.push({ id:'first', title:'Mercado', date:'16/02/2026', amount:63.50, type:'Despesa', status:'Pago' });
+  const saved = await save((await api(endpoint, user.data.token)).data.version);
+  assert.equal(saved.status, 200);
+  const stored = (await api(endpoint, user.data.token)).data.profileStore;
+  const active = stored.profiles.find(p => p.id === stored.activeProfileId);
+  const report = reports.build('2026-02', { months:1 }, {
+    movements:key => core.monthlyMovements(active.data, key), offset:core.addMonthsKey,
+    can:(moduleId, operation) => context.RBPermissionService.canAccess({ actor:active, target:active, moduleId, operation })
+  });
+  assert.equal(report.total.expense, 6350);
+  assert.match(reports.csv(report, 'records'), /Mercado/);
 });

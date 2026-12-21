@@ -13,53 +13,54 @@
   <link rel="stylesheet" href="account-web.css">
   <link rel="stylesheet" href="/brand/rb-brand.css">
   <link rel="stylesheet" href="brand-theme.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="insights.css">
 </head>
 <body class="rb-finance">
   <div id="app-shell">
+    <div class="nav-shade" aria-hidden="true"></div>
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-heading">
-        <button class="brand compact-brand" data-action="mobile-sidebar" type="button" aria-controls="sidebar" aria-expanded="false" title="Abrir menu">
-          <div class="brand-logo-frame"><img src="/brand/rb-symbol.png" alt="Símbolo oficial RB Gestão" class="brand-horizontal-logo"><span class="rb-finance-brand-copy"><strong>RB Gestão</strong><small>Financeira</small></span></div>
-          <img src="/brand/rb-symbol.png" alt="RB Gestão" class="brand-collapsed-icon">
-        </button>
-        <button class="sidebar-toggle" id="sidebar-toggle" data-action="toggle-sidebar" type="button" aria-controls="sidebar" aria-expanded="true" title="Recolher menu">
-          <span class="sidebar-toggle-bars" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="sr-only">Recolher menu</span>
-        </button>
+        <div class="brand-logo-frame">
+          <img src="/brand/rb-symbol.png" alt="Símbolo oficial RB Gestão" class="brand-horizontal-logo">
+          <span class="rb-finance-brand-copy"><strong>RB Gestão</strong><small>Financeira</small></span>
+        </div>
+        <button class="sidebar-toggle" id="sidebar-toggle" data-action="toggle-sidebar" type="button" aria-controls="sidebar" aria-expanded="true" title="Recolher menu"></button>
+        <button class="mobile-trigger" data-action="mobile-sidebar" type="button" aria-label="Fechar menu"><svg class="rb-icon" aria-hidden="true"><use href="/brand/interface.svg#close"/></svg></button>
       </div>
-      <button class="profile-switcher" id="profile-switcher" data-action="open-profiles" type="button" aria-label="Trocar perfil"></button>
       <label class="sidebar-search" for="nav-search">
-        <span aria-hidden="true">⌕</span>
-        <input id="nav-search" type="search" placeholder="Pesquisar módulo" autocomplete="off">
+        <svg class="rb-icon" aria-hidden="true"><use href="/brand/interface.svg#search"/></svg>
+        <input id="nav-search" type="search" placeholder="Buscar módulo" aria-label="Buscar módulo" autocomplete="off">
       </label>
-      <div class="sidebar-navigation" aria-label="Módulos do aplicativo">
-        <div class="nav-section-label">NAVEGAÇÃO</div>
-        <nav id="nav"></nav>
-      </div>
-      <div class="sidebar-footer">
-        <img src="/brand/rb-symbol.png" alt="RB Gestão" class="footer-logo">
-      </div>
+      <div class="sidebar-navigation"><nav id="nav" aria-label="Módulos"></nav></div>
+      <button class="profile-switcher" id="profile-switcher" data-action="open-profiles" type="button" aria-label="Trocar perfil"></button>
     </aside>
 
     <main class="main">
       <header class="topbar">
-        <div>
-          <h1 id="screen-title">Início</h1>
-          <p id="screen-subtitle">Controle financeiro pessoal</p>
+        <button class="mobile-trigger" id="open-nav" data-action="mobile-sidebar" type="button" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false"><svg class="rb-icon" aria-hidden="true"><use href="/brand/interface.svg#menu"/></svg></button>
+        <div class="heading-copy">
+          <h1 id="screen-title" tabindex="-1">Visão geral</h1>
+          <p id="screen-subtitle"></p>
         </div>
         <div class="topbar-actions">
-          <button class="icon-btn" id="prev-month" title="Mês anterior">‹</button>
-          <button class="month-btn" id="month-label" title="Mês selecionado"></button>
-          <button class="icon-btn" id="next-month" title="Próximo mês">›</button>
+          <div class="rb-period" id="period" role="group" aria-label="Competência">
+            <button id="prev-month" type="button" title="Mês anterior" aria-label="Mês anterior"><svg class="rb-icon" aria-hidden="true"><use href="/brand/interface.svg#left"/></svg></button>
+            <button id="month-label" type="button" aria-haspopup="dialog" title="Escolher mês"></button>
+            <button id="next-month" type="button" title="Próximo mês" aria-label="Próximo mês"><svg class="rb-icon" aria-hidden="true"><use href="/brand/interface.svg#right"/></svg></button>
+          </div>
+          <button class="primary-btn" id="quick-entry" data-action="new-entry" type="button"><svg class="rb-icon" aria-hidden="true"><use href="/brand/interface.svg#plus"/></svg> Nova transação</button>
         </div>
+        <button id="theme-toggle" class="mode-button" type="button" data-action="toggle-theme"></button>
       </header>
-      <section id="content"></section>
+      <section id="content" aria-labelledby="screen-title"></section>
     </main>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
   <div id="modal-root"></div>
   <input id="import-file" class="hidden" type="file" accept="application/json,.json">
+  <script src="insights.js"></script>
   <script src="/monitor-client.js"></script>
   <script src="services/storage-service.js"></script>
   <script src="services/profile-security.js"></script>

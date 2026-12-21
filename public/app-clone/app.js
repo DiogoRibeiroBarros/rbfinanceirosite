@@ -14,7 +14,7 @@
   function registerAudit(module,action,description,recordId){if(!state)return;state.auditLog=Array.isArray(state.auditLog)?state.auditLog:[];state.auditLog.push({id:uid(),module:String(module||'geral'),action:String(action||'alteração'),description:String(description||''),recordId:String(recordId||''),profileId:(getActiveProfile()||{}).id||'',profileName:(getActiveProfile()||{}).name||'',date:new Date().toISOString()});if(state.auditLog.length>5000)state.auditLog=state.auditLog.slice(-5000);}
   var MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   var screens = [
-    { id: 'dashboard', title: 'Início', pageTitle:'Visão Geral', subtitle: 'Resumo financeiro do mês selecionado', icon: '🏠' },
+    { id: 'dashboard', title: 'Visão geral', subtitle: 'Resumo financeiro do mês', icon: '🏠' },
     { id: 'entries', title: 'Transações', subtitle: 'Receitas, despesas e status de pagamento', icon: '🧾' },
     { id: 'accounts', title: 'Contas', subtitle: 'Contas bancárias, saldos e transferências', icon: '🏛️' },
     { id: 'investments', title: 'Investimentos', subtitle: 'Carteira, rentabilidade, aportes e resgates', icon: '📈' },
@@ -28,12 +28,12 @@
     { id: 'home-expenses', title: 'Gastos da casa', subtitle: 'Moradores, contas compartilhadas e confirmações', icon: '🏘️' },
     { id: 'categories', title: 'Categorias', subtitle: 'Cadastros usados nos lançamentos', icon: '🏷️' },
     { id: 'institutions', title: 'Instituições', subtitle: 'Bancos, cores, logotipos e identificação automática', icon: '🏛️' },
-    { id: 'reports', title: 'Relatórios', subtitle: 'PDFs completos por módulo e competência', icon: '📊' },
+    { id: 'reports', title: 'Relatórios', subtitle: 'Receitas e despesas por período, categoria e situação', icon: '📊' },
     { id: 'account', title: 'Minha conta', subtitle: 'Conta RB, licença e dispositivos', icon: '👤' },
     { id: 'plans', title: 'Planos e assinaturas', subtitle: 'Catálogo, recursos e contratação', icon: '⭐', hiddenFromNav: true },
     { id: 'billing', title: 'Faturamento', subtitle: 'Cobranças, pagamentos e comprovantes', icon: '💰', hiddenFromNav: true },
     { id: 'settings', title: 'Configurações', subtitle: 'Preferências, aparência e backups', icon: '⚙️' },
-    { id: 'help', title: 'Help', subtitle: 'Tutorial completo para utilizar o sistema', icon: '❓' }
+    { id: 'help', title: 'Ajuda', subtitle: 'Guia do RB Gestão', icon: '❓' }
   ];
 
   var defaultCategories = {
@@ -76,20 +76,24 @@
   var searchText = '';
   var navSearchText = '';
   var sidebarCollapsed = false;
-  var mobileSidebarTimer = null;
+  var reportOptions = defaultReportOptions();
+  var dashboardFiltersOpen = false;
+  var dashboardMonths = 6;
+  function defaultReportOptions() { return {view:'flow',months:6,category:'',type:'',status:'',page:1}; }
+  function icon(id) { return root.RBInsights.icon(id); }
   var profileUnlockRequired = false;
   var profileSelectionRequired = false;
   var unlockedProfiles = {};
   var permissionsProfileId = '';
   var consolidatedView = false;
   var remoteAccessStatus = { publicUrl:'', accessToken:'', accessUrl:'', port:41732 };
-  var appTheme = 'dark';
+  var appTheme = 'light';
   var reportTheme = 'light';
   var appSettings = { startMonth:'next', autoBackupMode:'on-close', backupTime:'20:00', backupRetention:30 };
   var backupStatus = { folder:'', lastBackupAt:'', lastBackupPath:'', lastError:'' };
   var viewOptions = {
     cards: { status:'Todos', sort:'name-asc', purchaseCard:'Todos', purchaseCategory:'Todos', purchaseSort:'date-desc' },
-    dashboard: { type:'Todos', category:'Todos', sort:'date-asc' },
+    dashboard: { type:'Todos', category:'Todos', sort:'date-desc' },
     entries: { type:'Todos', status:'Todos', category:'Todos', sort:'date-asc' },
     salary: { type:'Todos', sort:'name-asc' },
     loans: { direction:'Todos', status:'Todos', sort:'name-asc' },
@@ -380,6 +384,9 @@
   function createProfileStoreFromLegacy(legacyState) {
     var profile = normalizeProfile({ name:'Perfil Principal', avatar:'initials', color:'#b7ff3c', data:normalizeState(legacyState) }, 0);
     var casa = normalizeProfile({ id:'profile-casa', name:'Casa', avatar:'initials', color:'#f4bf45', kind:'home', loginEnabled:false, role:'user', data:defaultState() }, 1);
+    // A primeira gravação deve seguir as mesmas regras da reabertura do perfil.
+    casa.familyMember=false;
+    ensureCasaAccess(profile,casa,false);
     casa.data.homeExpenses=clone(profile.data.homeExpenses);
     profile.data.homeExpenses=defaultState().homeExpenses;
     return { version:'3.0-profile-permissions', activeProfileId:profile.id, profiles:[profile,casa], sharedData:profile.data, permissionAudit:[], migratedAt:new Date().toISOString() };
@@ -554,9 +561,9 @@
   function normalizeTheme(value, fallback) { return value === 'light' || value === 'dark' ? value : fallback; }
   function loadThemeState() {
     try {
-      appTheme = normalizeTheme(root.localStorage && root.localStorage.getItem(THEME_STORE_KEY), 'dark');
+      appTheme = normalizeTheme(root.localStorage && root.localStorage.getItem(THEME_STORE_KEY), 'light');
       reportTheme = appTheme;
-    } catch (err) { appTheme = 'dark'; reportTheme = 'dark'; }
+    } catch (err) { appTheme = 'light'; reportTheme = 'light'; }
     applyAppTheme();
   }
   function applyAppTheme() {
@@ -569,9 +576,9 @@
     if (toggle) {
       var nextIsLight = appTheme === 'dark';
       toggle.setAttribute('aria-label', nextIsLight ? 'Ativar modo claro' : 'Ativar modo escuro');
-      toggle.setAttribute('aria-pressed', String(appTheme === 'light'));
-      toggle.querySelector('.theme-toggle-icon').textContent = nextIsLight ? '☀' : '☾';
-      toggle.querySelector('.theme-toggle-label').textContent = nextIsLight ? 'Modo claro' : 'Modo escuro';
+      toggle.setAttribute('aria-pressed', String(appTheme === 'dark'));
+      toggle.title = toggle.getAttribute('aria-label');
+      toggle.innerHTML = icon(nextIsLight?'sun':'moon');
     }
   }
   function toggleAppTheme() {
@@ -579,6 +586,7 @@
     reportTheme = appTheme;
     try { if (root.localStorage) root.localStorage.setItem(THEME_STORE_KEY, appTheme); } catch (err) {}
     applyAppTheme();
+    if (activeScreen === 'settings') render();
     toast(appTheme === 'light' ? 'Modo claro ativado.' : 'Modo escuro ativado.');
   }
 
@@ -598,7 +606,8 @@
     if (toggle) {
       toggle.setAttribute('aria-expanded', String(!sidebarCollapsed));
       toggle.setAttribute('title', sidebarCollapsed ? 'Expandir menu' : 'Recolher menu');
-      toggle.innerHTML = '<span class="sidebar-toggle-bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr-only">' + (sidebarCollapsed ? 'Expandir menu' : 'Recolher menu') + '</span>';
+      toggle.innerHTML = icon('panel');
+      toggle.setAttribute('aria-label',toggle.title);
     }
   }
   function toggleSidebar() {
@@ -611,15 +620,13 @@
   function isMobileSidebar() { return !!(root.matchMedia && root.matchMedia('(max-width: 760px)').matches); }
   function setMobileSidebar(open) {
     var shell = $('app-shell');
-    var brand = document.querySelector('.compact-brand');
-    if (!shell || !isMobileSidebar()) return;
+    if (!shell) return;
     shell.classList.toggle('mobile-sidebar-open', !!open);
-    if (brand) {
-      brand.setAttribute('aria-expanded', String(!!open));
-      brand.setAttribute('title', open ? 'Fechar menu' : 'Abrir menu');
-    }
-    if (mobileSidebarTimer) root.clearTimeout(mobileSidebarTimer);
-    mobileSidebarTimer = open ? root.setTimeout(function(){ setMobileSidebar(false); }, 10000) : null;
+    $('open-nav').setAttribute('aria-expanded', String(!!open));
+    const main = shell.querySelector('.main');
+    main.inert = !!open;
+    if (open) $('nav-search').focus({preventScroll:true});
+    else if (isMobileSidebar()) $('open-nav').focus({preventScroll:true});
   }
   function toggleMobileSidebar() {
     if (!isMobileSidebar()) return;
@@ -1036,17 +1043,17 @@
   function monthlyMovements(key) {
     var movements = [];
     var salary = salaryTotals(key);
-    if (salary.net) movements.push({ id:'salary-' + key, title:'Salário líquido', module:'Salário', date:'01/' + key.slice(5,7) + '/' + key.slice(0,4), amount:salary.net, type:'Receita', status:'Calculado' });
+    if (salary.net) movements.push({ id:'salary-' + key, source:'salary', category:'Salário', title:'Salário líquido', module:'Salário', date:'01/' + key.slice(5,7) + '/' + key.slice(0,4), amount:salary.net, type:'Receita', status:'Calculado' });
     entriesForMonth(key).forEach(function(entry){
-      movements.push({ id:entry.id, title:entry.title, module:'Transações · ' + entry.category, date:entry.date, amount:Number(entry.amount || 0), type:entry.type, status:entry.status });
+      movements.push({ id:entry.id, source:'entries', category:entry.category, title:entry.title, module:'Transações · ' + entry.category, date:entry.date, amount:Number(entry.amount || 0), type:entry.type, status:entry.status });
     });
     loanInstallmentsForMonth(key).forEach(function(item){
-      movements.push({ id:item.loan.id + '-' + item.installment.number, title:item.loan.name + ' · parcela ' + item.installment.number, module:'Empréstimos', date:item.installment.dueDate, amount:Number(item.installment.amount || 0), type:item.loan.direction === 'Emprestei para alguém' ? 'Receita' : 'Despesa', status:item.installment.paid ? 'Pago' : (item.installment.paidAmount > 0 ? 'Parcial' : 'Previsto') });
+      movements.push({ id:item.loan.id + '-' + item.installment.number, source:'loans', category:'Empréstimos', paidAmount:item.installment.paidAmount, title:item.loan.name + ' · parcela ' + item.installment.number, module:'Empréstimos', date:item.installment.dueDate, amount:Number(item.installment.amount || 0), type:item.loan.direction === 'Emprestei para alguém' ? 'Receita' : 'Despesa', status:item.installment.paid ? 'Pago' : (item.installment.paidAmount > 0 ? 'Parcial' : 'Previsto') });
     });
     state.subscriptions.forEach(function(sub){
       var amount = subscriptionAmountForMonth(sub, key);
       if (!amount) return;
-      movements.push({ id:'subscription-' + sub.id + '-' + key, title:sub.name, module:'Assinaturas · ' + sub.kind, date:pad(Math.max(1, Math.min(31, Number(sub.dueDay || 1)))) + '/' + key.slice(5,7) + '/' + key.slice(0,4), amount:amount, type:'Despesa', status:'Previsto' });
+      movements.push({ id:'subscription-' + sub.id + '-' + key, source:'subscriptions', category:'Assinaturas', title:sub.name, module:'Assinaturas · ' + sub.kind, date:pad(Math.max(1, Math.min(new Date(+key.slice(0,4),+key.slice(5),0).getDate(), Number(sub.dueDay || 1)))) + '/' + key.slice(5,7) + '/' + key.slice(0,4), amount:amount, type:'Despesa', status:'Previsto' });
     });
     return movements.sort(function(a,b){ return parseDateBR(a.date) - parseDateBR(b.date); });
   }
@@ -1098,10 +1105,10 @@
     toast._t = setTimeout(function(){ el.classList.add('hidden'); }, 2800);
   }
   function setScreen(id) {
-    if (isMobileSidebar()) setMobileSidebar(false);
-    if (root.innerWidth<=760 && $('app-shell')) { $('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important'); $('app-shell').querySelector('.main').style.setProperty('grid-column','2','important'); }
+    if (isMobileSidebar() && $('app-shell').classList.contains('mobile-sidebar-open')) setMobileSidebar(false);
     if (!hasModulePermission(id, 'view')) return toast('Este perfil não pode visualizar este módulo.');
     activeScreen = id;
+    navSearchText = $('nav-search').value = '';
     searchText = '';
     saveUiState();
     render();
@@ -1140,11 +1147,13 @@
     var profile = getActiveProfile();
     var el = $('profile-switcher');
     if (!el || !profile) return;
-    el.innerHTML = profileAvatarHtml(profile, 'profile-avatar-main') + '<span class="profile-copy"><small>Olá!</small><strong>' + escapeHtml(profile.name) + '</strong></span><span class="profile-chevron">⌄</span>';
+    el.innerHTML = profileAvatarHtml(profile, 'profile-avatar-main') + '<span class="profile-copy"><strong>' + escapeHtml(profile.name) + '</strong><small>Perfil financeiro</small></span>' + icon('select');
   }
   function completeProfileSwitch(id) {
     saveState();
     profileStore.activeProfileId = id;
+    reportOptions=defaultReportOptions();
+    consolidatedView=false;
     setAuthenticatedProfile(id);
     activateCurrentProfileState();
     if (!hasModulePermission(activeScreen, 'view')) {
@@ -1282,28 +1291,67 @@
     render();
   }
   function renderNav() {
-    var query = normalizeText(navSearchText);
-    var visibleScreens = screens.filter(function(screen){ return !screen.hiddenFromNav && hasModulePermission(screen.id, 'view') && (!query || normalizeText(screen.title + ' ' + screen.subtitle).indexOf(query) >= 0); });
-    $('nav').innerHTML = visibleScreens.map(function(s){
-      return '<button class="nav-btn ' + (activeScreen === s.id ? 'active' : '') + '" data-screen="' + s.id + '" title="' + escapeHtml(s.title) + '" aria-label="' + escapeHtml(s.title) + '"><span class="nav-icon">' + s.icon + '</span><span class="nav-label">' + s.title + '</span></button>';
+    const query = normalizeText(navSearchText);
+    const groups = [
+      ['Principal',['dashboard','entries','reports']],
+      ['Finanças',['accounts','cards','invoices','bills','store-credit','loans','investments','salary','subscriptions','home-expenses']],
+      ['Cadastros',['categories','institutions']],
+      ['Sistema',['account','settings','help']]
+    ];
+    $('nav').innerHTML = groups.map(([title,ids])=>{
+      const links = ids.map(id=>screens.find(s=>s.id===id)).filter(s=>
+        s && !s.hiddenFromNav && hasModulePermission(s.id,'view') &&
+        (!query || normalizeText(s.title+' '+s.subtitle).includes(query))
+      ).map(s=>{
+        const current = s.id===activeScreen || (s.id==='account' && ['plans','billing'].includes(activeScreen));
+        return `<button class="nav-btn ${current?'active':''}" data-screen="${s.id}" title="${s.title}" aria-label="${s.title}" ${current?'aria-current="page"':''}>
+          ${icon(s.id)}<span class="nav-label">${s.title}</span></button>`;
+      }).join('');
+      return links?`<div class="nav-group"><div class="nav-section-label">${title}</div>${links}</div>`:'';
     }).join('') || '<div class="nav-empty">Nenhum módulo encontrado.</div>';
   }
   function render() {
     if (!state) loadState();
-    if (root.innerWidth <= 760 && $('app-shell')) { $('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important'); $('app-shell').querySelector('.main').style.setProperty('grid-column','2','important'); }
+    if (!hasModulePermission(activeScreen,'view')) {
+      const first=screens.find(s=>!s.hiddenFromNav && hasModulePermission(s.id,'view'));
+      activeScreen=first?first.id:'';
+    }
     renderProfileArea();
     renderNav();
-    var screen = screens.find(function(s){ return s.id === activeScreen; }) || screens[0];
-    $('screen-title').textContent = screen.pageTitle || screen.title;
-    $('screen-subtitle').textContent = screen.subtitle;
-    var monthHidden = ['account','plans','billing','settings','help','institutions','categories','subscriptions','store-credit','bills'].indexOf(activeScreen) >= 0;
-    ['prev-month','month-label','next-month'].forEach(function(id){ var control=$(id); if(control) control.hidden=monthHidden; });
-    $('month-label').textContent = monthTitle(selectedMonth);
-    var html = renderActiveScreenHtml();
-    $('content').innerHTML = html;
+    const screen = screens.find(s=>s.id===activeScreen);
+    $('screen-title').textContent = screen ? (screen.pageTitle || screen.title) : 'Sem acesso';
+    $('screen-subtitle').textContent = screen ? screen.subtitle : 'Consulte o titular da conta.';
+    $('content').dataset.screen=activeScreen;
+    $('period').hidden = !screen || ['account','plans','billing','settings','help','institutions','categories','subscriptions','store-credit','bills'].includes(activeScreen);
+    $('month-label').innerHTML = icon('calendar')+monthTitle(selectedMonth);
+    $('quick-entry').hidden = activeScreen!=='dashboard' || !hasModulePermission('entries','create');
+    $('content').innerHTML = renderActiveScreenHtml();
+    $('content').querySelectorAll('button[data-action="open-module-report"]').forEach(button=>{
+      if(!button.querySelector('svg')) button.insertAdjacentHTML('afterbegin',icon('file'));
+    });
     if (root.rbUpdateClient) root.rbUpdateClient.renderStatus();
     applyPermissionControls();
     saveUiState();
+  }
+  function changeMonth(key) {
+    if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(key)) return;
+    selectedMonth=key;
+    reportOptions.page=1;
+    render();
+  }
+  function chooseMonth() {
+    const current = monthKey(new Date());
+    $('modal-root').innerHTML=`<div class="modal-backdrop"><div class="modal small" role="dialog" aria-modal="true" aria-labelledby="month-title">
+      <div class="modal-title-row"><h2 id="month-title">Escolher mês</h2><button class="modal-close" data-action="close-modal" aria-label="Fechar">${icon('close')}</button></div>
+      <form id="choose-month">
+        <label class="field">Competência<input class="input" required id="month-key" type="month" min="1000-01" max="9999-12" value="${selectedMonth}"></label>
+        <div class="actions"><button type="button" class="secondary-btn" id="go-current">Mês atual</button><button type="button" class="secondary-btn" id="go-next">Próximo mês</button><button class="primary-btn">Aplicar</button></div>
+      </form></div></div>`;
+    function choose(key){changeMonth(key); closeModal(); $('month-label').focus();}
+    $('go-current').onclick=()=>choose(current);
+    $('go-next').onclick=()=>choose(addMonthsKey(current,1));
+    $('choose-month').onsubmit=e=>{e.preventDefault(); choose($('month-key').value);};
+    $('month-key').focus();
   }
   function renderActiveScreenHtml() {
     var html = '';
@@ -1333,63 +1381,10 @@
     return '<div class="metric-card"><div class="metric-label">' + escapeHtml(label) + '</div><div class="metric-value ' + (cls || '') + '">' + escapeHtml(value) + '</div>' + (detail ? '<div class="card-subtitle">' + detail + '</div>' : '') + '</div>';
   }
   function empty(icon, title, text) {
-    return '<div class="empty"><span class="empty-icon">' + icon + '</span><strong>' + escapeHtml(title) + '</strong><p>' + escapeHtml(text) + '</p></div>';
-  }
-  function dashboardHealth(d) {
-    if (d.expectedBalance < 0) return { title: 'Atenção ao saldo previsto', text: 'O mês está projetado para fechar negativo. Revise despesas, assinaturas e parcelas antes do vencimento.', cls: 'red' };
-    if (d.currentBalance < 0) return { title: 'Saldo atual no vermelho', text: 'Os itens já pagos deixam o mês negativo por enquanto. Confira receitas pendentes e vencimentos próximos.', cls: 'red' };
-    return { title: 'Mês sob controle', text: 'O saldo previsto está positivo. Continue acompanhando transações, parcelas e assinaturas para evitar surpresas.', cls: 'green' };
-  }
-  function expenseCategoryName(item) {
-    if (item.module.indexOf('Transações · ') === 0) return item.module.split(' · ')[1] || 'Outros';
-    if (item.module.indexOf('Assinaturas') === 0) return 'Assinaturas';
-    if (item.module.indexOf('Empréstimos') === 0) return 'Empréstimos';
-    return 'Outros';
-  }
-  function movementCategoryName(item) {
-    if (!item) return 'Outros';
-    if (item.module.indexOf('Transações · ') === 0) return item.module.split(' · ')[1] || 'Outros';
-    if (item.module.indexOf('Assinaturas · ') === 0) return item.module.split(' · ')[1] || 'Assinaturas';
-    return item.module || 'Outros';
-  }
-  function movementCategoryColor(item) {
-    var name = movementCategoryName(item);
-    if (item.module.indexOf('Transações · ') === 0) return categoryColorByName(name, item.type === 'Receita' ? 'income' : 'expense');
-    if (item.module.indexOf('Assinaturas') === 0) return categoryColorByName('Assinaturas','expense');
-    if (item.module.indexOf('Empréstimos') === 0) return categoryColorByName(name,'loan');
-    return categoryColorByName(name);
+    return '<div class="empty"><span class="empty-icon">' + root.RBInsights.icon('empty') + '</span><strong>' + escapeHtml(title) + '</strong><p>' + escapeHtml(text) + '</p></div>';
   }
   function categoryInline(module, name) {
     return '<span class="category-inline"><i style="background:' + categoryColor(module,name) + '"></i>' + escapeHtml(name) + '</span>';
-  }
-  function renderSpendingOverview(allMovements) {
-    var grouped = {};
-    allMovements.filter(function(item){ return item.type === 'Despesa'; }).forEach(function(item){
-      var category = expenseCategoryName(item);
-      if (!grouped[category]) grouped[category] = { amount:0, color:movementCategoryColor(item) };
-      grouped[category].amount = roundMoney(Number(grouped[category].amount || 0) + Number(item.amount || 0));
-    });
-    var categories = Object.keys(grouped).map(function(name){ return {name:name,amount:grouped[name].amount,color:grouped[name].color}; }).sort(function(a,b){ return b.amount-a.amount; });
-    if (categories.length > 6) {
-      var other = sum(categories.slice(5), function(item){ return item.amount; });
-      categories = categories.slice(0,5).concat([{name:'Outros',amount:roundMoney(other),color:categoryColorByName('Outras despesas','expense')}]);
-    }
-    var total = roundMoney(sum(categories,function(item){return item.amount;}));
-    if (!total) return '<div class="empty spending-empty"><span class="empty-icon">◌</span><strong>Nenhuma despesa no mês</strong><p>Cadastre despesas, parcelas ou assinaturas para visualizar a distribuição.</p></div>';
-    var cursor = 0;
-    var segments = categories.map(function(item){
-      var start = cursor;
-      cursor += item.amount / total * 100;
-      return item.color + ' ' + start.toFixed(2) + '% ' + cursor.toFixed(2) + '%';
-    });
-    var legend = categories.map(function(item){
-      return '<div class="category-row"><span class="category-dot" style="background:' + item.color + '"></span><span>' + escapeHtml(item.name) + '</span><strong>' + money(item.amount) + '</strong></div>';
-    }).join('');
-    return '<div class="spending-layout"><div class="donut-wrap"><div class="donut-chart" style="background:conic-gradient(' + segments.join(',') + ')"></div><div class="donut-center"><small>Total de saídas</small><strong>' + money(total) + '</strong></div></div><div class="category-legend">' + legend + '</div></div>';
-  }
-  function renderRecentMovement(item) {
-    var isIncome = item.type === 'Receita';
-    return '<div class="recent-item"><span class="recent-icon" style="--movement-color:' + movementCategoryColor(item) + '">' + (isIncome ? '↗' : '↘') + '</span><div class="item-main"><div class="item-title">' + escapeHtml(item.title) + '</div><div class="item-subtitle">' + escapeHtml(item.module) + ' · ' + escapeHtml(item.date) + '</div></div><strong class="' + (isIncome ? 'green' : 'red') + '">' + (isIncome ? '+ ' : '− ') + money(item.amount) + '</strong></div>';
   }
   function institutionById(id) { return state.financialInstitutions.find(function(item){return item.id===id;})||null; }
   function institutionMarkText(institution) {
@@ -1555,91 +1550,143 @@
     if(barcodeInput) barcodeInput.addEventListener('input',refreshBillBarcodePreview); if(lineInput) lineInput.addEventListener('input',function(){generatedLine=false;refreshBillBarcodePreview();}); refreshBillBarcodePreview();
   }
 
+  function insights(options) {
+    return root.RBInsights.build(selectedMonth,options,{
+      movements:monthlyMovements, offset:addMonthsKey, can:hasModulePermission
+    });
+  }
+  function canExportModule(id) {
+    if (!hasModulePermission(id,'export')) return false;
+    if (activeScreen==='reports' && !hasModulePermission('reports','export')) return false;
+    if (id==='dashboard') return ['entries','loans','subscriptions','cards','categories','salary'].every(key=>hasModulePermission(key,'export'));
+    if (id==='invoices') return hasModulePermission('cards','export');
+    if (id==='entries' && consolidatedView) return sharedSourceProfiles('entries').every(p=>hasModulePermission('entries','export',p.id));
+    return true;
+  }
   function renderReports() {
-    var reportModules=['dashboard','accounts','investments','entries','cards','invoices','store-credit','bills','salary','loans','subscriptions','home-expenses','categories','institutions','reports','settings','help'];
-    var cards=reportModules.map(function(moduleId){
-      var screen=screens.find(function(item){return item.id===moduleId;});
-      var title=screen?(screen.pageTitle||screen.title):'Relatório';
-      var subtitle=screen?screen.subtitle:'PDF completo';
-      return '<article class="report-module-card"><div><span class="nav-icon">'+(screen?screen.icon:'📄')+'</span><h3>'+escapeHtml(title)+'</h3><p>'+escapeHtml(subtitle)+'</p></div><button class="secondary-btn" data-action="open-module-report" data-report-module="'+moduleId+'">Gerar PDF</button></article>';
-    }).join('');
-    return '<div class="reports-header card"><div><span class="pill yellow">CENTRAL DE RELATÓRIOS</span><div class="card-title">PDFs por módulo</div><p class="card-subtitle">Gere relatórios completos da competência selecionada usando a mesma identidade visual do aplicativo.</p></div><button class="lime-btn" data-action="open-module-report" data-report-module="dashboard">Relatório completo</button></div><section class="reports-grid">'+cards+'</section>';
+    const modules = screens.filter(s=>!s.hiddenFromNav && s.id!=='account' && canExportModule(s.id));
+    const catalog = modules.length?`<div class="fi-catalog">${modules.map(s=>`
+      <button data-action="open-module-report" data-report-module="${s.id}">
+        ${icon(s.id)}<span>${escapeHtml(s.title)}<small>${escapeHtml(s.subtitle)}</small></span>${icon('file')}
+      </button>`).join('')}</div>`:empty('', 'Nenhum PDF disponível','Consulte as permissões de exportação do perfil.');
+    return root.RBInsights.report(insights(reportOptions),reportOptions,catalog);
+  }
+  function exportInsight(action) {
+    if (activeScreen!=='reports' || !hasModulePermission('reports','view')) return;
+    const data = insights(reportOptions);
+    if(!data.rows.length || !data.exportable) return toast('Não há dados disponíveis para exportar.');
+    if (action==='print-insight') {
+      const sheet = root.RBInsights.printSheet(data,reportOptions,getActiveProfile().name);
+      if (!sheet) return;
+      const container=document.createElement('div');
+      container.id='insight-print';
+      container.innerHTML=sheet;
+      document.body.appendChild(container);
+      document.body.classList.add('printing-insight');
+      const cleanup=()=>{
+        document.body.classList.remove('printing-insight');
+        container.remove();
+      };
+      root.addEventListener('afterprint',cleanup,{once:true});
+      try { root.print(); } catch (error) { cleanup(); throw error; }
+      return;
+    }
+    const url=URL.createObjectURL(new Blob([root.RBInsights.csv(data,reportOptions.view)],{type:'text/csv;charset=utf-8'}));
+    const a=document.createElement('a');
+    a.href=url;
+    a.download='RB-'+({records:'movimentacoes',flow:'fluxo',category:'categorias'}[reportOptions.view])+'-'+data.keys[0]+'-'+selectedMonth+'.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    root.setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
 
+  function sharedSummary() {
+    if (!consolidatedView || !hasModulePermission('entries','view')) return '';
+    const shared=sharedEntriesForMonth(selectedMonth);
+    const entries=entriesForMonth(selectedMonth).concat(shared);
+    const amount=type=>sum(entries.filter(e=>e.type===type),e=>Number(e.amount||0));
+    const incoming=amount('Receita'), outgoing=amount('Despesa');
+    return `<section class="fi-panel">
+      <div class="fi-head"><h2>Transações consolidadas</h2><button class="fi-link" data-screen="entries">Ver transações</button></div>
+      <p class="fi-note">Perfil atual e ${sharedSourceProfiles('entries').length} perfil(is) autorizado(s). ${shared.length} transação(ões) compartilhada(s). Os indicadores acima continuam individuais.</p>
+      <div class="fi-stats">
+        ${metricCard('Receitas',money(incoming),'green')}
+        ${metricCard('Despesas',money(outgoing),'red')}
+        ${metricCard('Saldo',money(incoming-outgoing),incoming>=outgoing?'green':'red')}
+      </div></section>`;
+  }
+  function wealthSummary() {
+    if (!['accounts','investments','loans'].every(id=>hasModulePermission(id,'view'))) return '';
+    const p=patrimonySummary();
+    return `<details class="fi-panel fi-details">
+      <summary>${icon('accounts')} Patrimônio atual <span>${moneyFromCents(p.net)} líquidos</span>${icon('down')}</summary>
+      <div class="fi-stats">
+        ${metricCard('Patrimônio total',moneyFromCents(p.total))}
+        ${metricCard('Disponível',moneyFromCents(p.available))}
+        ${metricCard('Reservado',moneyFromCents(p.reserved))}
+        ${metricCard('Investido',moneyFromCents(p.invested))}
+        ${metricCard('Outros ativos',moneyFromCents(p.other))}
+        ${metricCard('Dívidas',moneyFromCents(p.debts),'red')}
+      </div>
+      <div class="fi-shortcuts"><button class="secondary-btn" data-screen="accounts">Ver contas</button><button class="secondary-btn" data-screen="investments">Ver investimentos</button></div>
+    </details>`;
+  }
+  function dashboardDetails(d) {
+    let details='';
+    if (hasModulePermission('cards','view')) {
+      const cards=state.cards.filter(c=>c.active!==false);
+      const tx=state.cardTransactions.filter(t=>cards.some(c=>c.id===t.cardId) && cardTransactionIsBilledIn(t,selectedMonth));
+      const totals=cardSummary(cards,selectedMonth,tx);
+      details+=`<details class="fi-panel fi-details">
+        <summary>${icon('cards')} Cartões <span>${money(totals.invoiceTotal)} em faturas</span>${icon('down')}</summary>
+        <div class="fi-stats">${metricCard('Limite total',money(totals.totalLimit))}${metricCard('Disponível',money(totals.availableLimit))}</div>
+        <button class="secondary-btn" data-screen="cards">Ver cartões</button>
+      </details>`;
+    }
+    const loans=hasModulePermission('loans','view');
+    const subs=hasModulePermission('subscriptions','view');
+    if (loans || subs) {
+      const upcoming=loans?state.loans.map(loan=>({loan,next:nextLoanInstallment(loan)})).filter(x=>x.next)
+        .sort((a,b)=>parseDateBR(a.next.dueDate)-parseDateBR(b.next.dueDate)).slice(0,5):[];
+      details+=`<details class="fi-panel fi-details">
+        <summary>${icon('calendar')} Compromissos do mês ${icon('down')}</summary>
+        <div class="fi-stats">
+          ${loans?metricCard('Parcelas a pagar',money(d.loanBorrowedOpen))+metricCard('Parcelas a receber',money(d.loanLentOpen)):''}
+          ${subs?metricCard('Assinaturas',money(d.subscriptionsDue)):''}
+        </div>
+        ${upcoming.length?'<h3>Próximas parcelas</h3>':''}
+        ${upcoming.map(({loan,next})=>`<div class="item"><div class="item-main">${escapeHtml(loan.name)}<small class="item-subtitle">Parcela ${escapeHtml(next.number)} · ${escapeHtml(next.dueDate)}</small></div><strong>${money(next.amount)}</strong></div>`).join('')}
+        <div class="fi-shortcuts">${loans?'<button class="secondary-btn" data-screen="loans">Ver empréstimos</button>':''}${subs?'<button class="secondary-btn" data-screen="subscriptions">Ver assinaturas</button>':''}</div>
+      </details>`;
+    }
+    return details;
+  }
   function renderDashboard() {
-    var d = dashboard(selectedMonth);
-    var banking=bankingSummary();
-    var patrimony=patrimonySummary();
-    var dashboardActiveCards=state.cards.filter(function(card){return card.active!==false;});
-    var dashboardCardTransactions = state.cardTransactions.filter(function(t){ return dashboardActiveCards.some(function(card){return card.id===t.cardId;})&&cardTransactionIsBilledIn(t, selectedMonth); });
-    var dashboardCardTotals = cardSummary(dashboardActiveCards, selectedMonth, dashboardCardTransactions);
-    var health = dashboardHealth(d);
-    var dashboardOptions = viewOptions.dashboard;
-    var allMovements = monthlyMovements(selectedMonth);
-    var dashboardCategoryChoices = categoryFilterOptions(allMovements.map(movementCategoryName));
-    if (!dashboardCategoryChoices.some(function(option){ return option.value === dashboardOptions.category; })) dashboardOptions.category = 'Todos';
-    var movements = allMovements.filter(function(item){
-      return (dashboardOptions.type === 'Todos' || item.type === dashboardOptions.type) &&
-        (dashboardOptions.category === 'Todos' || movementCategoryName(item) === dashboardOptions.category);
+    const d=dashboard(selectedMonth), data=insights({months:1}), history=insights({months:dashboardMonths});
+    const options=viewOptions.dashboard;
+    if(options.type!=='Todos'||options.category!=='Todos') dashboardFiltersOpen=true;
+    const choices=categoryFilterOptions(data.choices);
+    if (!choices.some(option=>option.value===options.category)) options.category='Todos';
+    const filtered=data.rows.filter(item=>(options.type==='Todos'||item.type===options.type) &&
+      (options.category==='Todos'||item.category===options.category));
+    const recent=dashboardFiltersOpen ? filtered : filtered.filter(item=>item.status==='Pago' || item.status==='Calculado');
+    const more=sortRecords(recent,options.sort,{name:item=>item.title,date:item=>parseDateBR(item.date),amount:item=>item.amount});
+    const filters=filterBar(
+      filterSelect('dashboard-type-filter','Tipo',[{value:'Todos',label:'Todos'},{value:'Receita',label:'Receitas'},{value:'Despesa',label:'Despesas'}],options.type)+
+      filterSelect('dashboard-category-filter','Categoria',choices,options.category)+
+      filterSelect('dashboard-sort','Ordenação',[{value:'date-desc',label:'Mais recentes'},{value:'date-asc',label:'Mais antigas'},{value:'amount-desc',label:'Maior valor'},{value:'amount-asc',label:'Menor valor'},{value:'name-asc',label:'Nome'}],options.sort)
+    );
+    const info={};
+    if (hasModulePermission('salary','view') && d.salaryNet) info.income='Salário líquido de '+money(d.salaryNet);
+    if (hasModulePermission('entries','view') && hasModulePermission('loans','view')) info.expense=money(d.paidExpense)+' pagos';
+    if (root.RBInsights.sources.every(id=>hasModulePermission(id,'view'))) info.balance='Saldo atual de '+money(d.currentBalance);
+    return root.RBInsights.overview(data,history,{
+      can:hasModulePermission, info, filters,
+      more:more.slice(0,dashboardFiltersOpen?10:5),
+      hasFilters:dashboardFiltersOpen || options.type!=='Todos' || options.category!=='Todos',
+      consolidated:sharedSummary(),patrimony:wealthSummary(),extras:dashboardDetails(d)
     });
-    movements = sortRecords(movements, dashboardOptions.sort, {
-      name:function(item){ return item.title; },
-      date:function(item){ return parseDateBR(item.date); },
-      amount:function(item){ return Number(item.amount || 0); }
-    });
-    var pending = movements.filter(function(item){ return item.status === 'Previsto'; }).slice(0, 6);
-    var pendingHtml = pending.length ? pending.map(renderMovementItem).join('') : empty('✅', 'Nada pendente', 'Não há movimentações previstas em aberto neste mês.');
-    var movementsHtml = movements.length ? movements.slice(0, 10).map(renderMovementItem).join('') : empty('🧾', 'Nenhuma movimentação', 'Cadastre salário, transações, empréstimos ou assinaturas para esta competência.');
-    var dueLoans = state.loans.map(function(l){ return { loan: l, next: nextLoanInstallment(l) }; }).filter(function(x){ return x.next; }).slice(0, 5);
-    var loanHtml = dueLoans.length ? dueLoans.map(function(x){
-      return '<div class="item"><div class="item-main"><div class="item-title">' + escapeHtml(x.loan.name) + '</div><div class="item-subtitle">Parcela ' + x.next.number + ' vence em ' + x.next.dueDate + '</div></div><strong class="' + (x.loan.direction === 'Peguei emprestado' ? 'red' : 'green') + '">' + money(x.next.amount) + '</strong></div>';
-    }).join('') : '<div class="item"><span class="muted">Nenhuma parcela em aberto cadastrada.</span></div>';
-    var recent = sortRecords(allMovements, 'date-desc', { date:function(item){ return parseDateBR(item.date); }, name:function(item){ return item.title; } }).slice(0,5);
-    var recentHtml = recent.length ? recent.map(renderRecentMovement).join('') : empty('↔','Nenhuma movimentação recente','Os lançamentos aparecerão aqui.');
-    var ownDashboardEntries=entriesForMonth(selectedMonth),sharedDashboardEntries=sharedEntriesForMonth(selectedMonth),consolidatedEntries=ownDashboardEntries.concat(sharedDashboardEntries),sharedIncome=sum(sharedDashboardEntries.filter(function(entry){return entry.type==='Receita';}),function(entry){return Number(entry.amount||0);}),sharedExpense=sum(sharedDashboardEntries.filter(function(entry){return entry.type!=='Receita';}),function(entry){return Number(entry.amount||0);}),consolidatedIncome=sum(consolidatedEntries.filter(function(entry){return entry.type==='Receita';}),function(entry){return Number(entry.amount||0);}),consolidatedExpense=sum(consolidatedEntries.filter(function(entry){return entry.type!=='Receita';}),function(entry){return Number(entry.amount||0);});
-    var sharedDashboardHtml = consolidatedView?'<section class="card consolidated-summary-card"><div class="card-header"><div><div class="card-title">Visão consolidada autorizada</div><div class="card-subtitle">Inclui o perfil atual e somente os perfis liberados, mantendo a origem de cada lançamento e sem duplicação.</div></div><span class="pill green">'+sharedSourceProfiles('entries').length+' compartilhado(s)</span></div><div class="grid grid-4">'+metricCard('Lançamentos consolidados',String(consolidatedEntries.length),'muted')+metricCard('Receitas consolidadas',money(consolidatedIncome),'green')+metricCard('Despesas consolidadas',money(consolidatedExpense),'red')+metricCard('Saldo consolidado',money(consolidatedIncome-consolidatedExpense),consolidatedIncome>=consolidatedExpense?'green':'red')+'</div>'+(sharedDashboardEntries.length?'<p class="form-note">Parcela compartilhada: '+money(sharedIncome)+' em receitas e '+money(sharedExpense)+' em despesas.</p>':'<p class="form-note">Nenhum outro perfil foi autorizado para Transações.</p>')+'</section>':'';
-    return '<div class="toolbar consolidated-toolbar"><div class="toolbar-left"><button class="secondary-btn '+(consolidatedView?'is-active':'')+'" data-action="toggle-consolidated-view">'+(consolidatedView?'✓ Visão consolidada':'Ativar visão consolidada')+'</button></div></div>'+
-      '<section class="financial-vision card"><div class="card-header"><div><div class="card-title">Resumo patrimonial</div><div class="card-subtitle">Contas, reservas e investimentos sem duplicidade</div></div><div class="row"><button class="secondary-btn" data-screen="accounts">Ver contas</button><button class="secondary-btn" data-screen="investments">Ver investimentos</button></div></div><div class="financial-vision-grid patrimony-grid"><div><span>Patrimônio total</span><strong class="'+(patrimony.total<0?'red':'green')+'">'+moneyFromCents(patrimony.total)+'</strong><small>Contas + investimentos + outros ativos</small></div><div><span>Disponível</span><strong>'+moneyFromCents(patrimony.available)+'</strong><small>Saldo bancário menos reservas</small></div><div><span>Reservado</span><strong class="yellow">'+moneyFromCents(patrimony.reserved)+'</strong><small>Já incluído no saldo das contas</small></div><div><span>Investido</span><strong class="green">'+moneyFromCents(patrimony.invested)+'</strong><small>Valor atual da carteira</small></div><div><span>Outros ativos</span><strong>'+moneyFromCents(patrimony.other)+'</strong><small>Ativos fora de contas e investimentos</small></div><div><span>Dívidas</span><strong class="red">'+moneyFromCents(patrimony.debts)+'</strong><small>Passivos em aberto</small></div><div><span>Patrimônio líquido</span><strong class="'+(patrimony.net>=0?'green':'red')+'">'+moneyFromCents(patrimony.net)+'</strong><small>Ativos − passivos</small></div></div></section>'+
-      '<div class="grid grid-5">' +
-        metricCard('Saldo previsto', money(d.expectedBalance), d.expectedBalance >= 0 ? 'green' : 'red', 'Salário + receitas − despesas do mês') +
-        metricCard('Salário líquido', money(d.salaryNet), d.salaryNet >= 0 ? 'green' : 'red', 'Proventos e descontos incluídos') +
-        metricCard('Entradas previstas', money(d.expectedIncome), 'green', 'Além do salário') +
-        metricCard('Receitas + salário', money(d.totalIncome), d.totalIncome >= 0 ? 'green' : 'red', 'Total previsto de entradas') +
-        metricCard('Saídas previstas', money(d.expectedExpense), 'red', 'Transações, parcelas e assinaturas') +
-      '</div>'+
-      '<div class="dashboard-health"><span><strong>' + escapeHtml(health.title) + '</strong> · ' + escapeHtml(health.text) + '</span><span class="pill ' + (health.cls === 'green' ? 'green' : 'red') + '">' + monthTitle(selectedMonth) + '</span></div>' +
-      '<div class="dashboard-primary-grid">' +
-        '<div class="card"><div class="card-header"><div><div class="card-title">Movimento do mês</div><div class="card-subtitle">Distribuição real das despesas por categoria</div></div><div class="row"><span class="pill green">Entradas ' + money(d.expectedIncome + d.salaryNet) + '</span><span class="pill red">Saídas ' + money(d.expectedExpense) + '</span></div></div>' + renderSpendingOverview(allMovements) + '</div>' +
-        '<div class="card"><div class="card-header"><div><div class="card-title">Movimentações recentes</div><div class="card-subtitle">Atividade do perfil ' + escapeHtml(getActiveProfile().name) + '</div></div><button class="secondary-btn compact-btn" data-screen="entries">Ver todas</button></div><div class="recent-list">' + recentHtml + '</div></div>' +
-      '</div>'+
-      '<div class="quick-actions-card card"><div><div class="card-title">Atalhos rápidos</div><div class="card-subtitle">Cadastre uma nova movimentação ou gere o relatório consolidado.</div></div><div class="row"><button class="lime-btn" data-action="new-entry">+ Nova transação</button><button class="secondary-btn" data-action="new-loan">Novo empréstimo</button><button class="secondary-btn" data-action="new-subscription">Assinatura</button><button class="secondary-btn" data-screen="salary">Salário</button><button class="secondary-btn" data-action="open-module-report" data-report-module="dashboard">Relatório completo</button></div></div>' +
-      sharedDashboardHtml+
-      '<div class="grid grid-3" style="margin-top:16px">' +
-        metricCard('Parcelas a pagar', money(d.loanBorrowedOpen), 'red') +
-        metricCard('Parcelas a receber', money(d.loanLentOpen), 'green') +
-        metricCard('Assinaturas do mês', money(d.subscriptionsDue), 'yellow', d.activeSubscriptions + ' ativa(s)') +
-      '</div>'+
-      '<div class="grid grid-3" style="margin-top:16px">' +
-        metricCard('Limite total dos cartões', money(dashboardCardTotals.totalLimit), 'yellow') +
-        metricCard('Disponível nos cartões', money(dashboardCardTotals.availableLimit), dashboardCardTotals.availableLimit >= 0 ? 'green' : 'red') +
-        metricCard('Faturas dos cartões', money(dashboardCardTotals.invoiceTotal), 'yellow') +
-      '</div>'+
-      '<div class="card" style="margin-top:16px"><div class="card-header"><div><div class="card-title">Movimentações consolidadas</div><div class="card-subtitle">Tudo o que foi lançado nos módulos desta competência, exceto cartões</div></div></div>' + filterBar(
-        filterSelect('dashboard-type-filter','Mostrar',[{value:'Todos',label:'Todas as movimentações'},{value:'Receita',label:'Somente entradas'},{value:'Despesa',label:'Somente saídas'}],dashboardOptions.type) +
-        filterSelect('dashboard-category-filter','Categoria',dashboardCategoryChoices,dashboardOptions.category) +
-        filterSelect('dashboard-sort','Ordenar por',[{value:'date-asc',label:'Data: mais antiga'},{value:'date-desc',label:'Data: mais recente'},{value:'amount-desc',label:'Maior valor'},{value:'amount-asc',label:'Menor valor'},{value:'name-asc',label:'Nome: A–Z'},{value:'name-desc',label:'Nome: Z–A'}],dashboardOptions.sort)
-      ) + '<div class="list">' + movementsHtml + '</div></div>' +
-      '<div class="grid grid-2" style="margin-top:16px">' +
-        '<div class="card"><div class="card-header"><div><div class="card-title">Pendências do período</div><div class="card-subtitle">Movimentações previstas ainda não pagas</div></div><button class="secondary-btn" data-screen="entries">Ver transações</button></div><div class="list">' + pendingHtml + '</div></div>' +
-        '<div class="card"><div class="card-header"><div><div class="card-title">Próximas parcelas</div><div class="card-subtitle">Empréstimos cadastrados</div></div><button class="secondary-btn" data-screen="loans">Ver</button></div><div class="list">' + loanHtml + '</div></div>' +
-      '</div>';
-  }
-
-  function renderMovementItem(item) {
-    var amountCls = item.type === 'Receita' ? 'green' : 'red';
-    var statusCls = item.status === 'Pago' || item.status === 'Calculado' ? 'green' : 'yellow';
-    var signal = item.type === 'Receita' ? '+ ' : '− ';
-    return '<div class="item"><div class="item-main"><div class="item-title">' + escapeHtml(item.title) + '</div><div class="item-subtitle">' + escapeHtml(item.module) + ' · ' + escapeHtml(item.date) + ' · <span class="' + statusCls + '">' + escapeHtml(item.status) + '</span></div></div><strong class="' + amountCls + '">' + signal + money(item.amount) + '</strong></div>';
   }
 
   function renderEntryItem(e) {
@@ -1860,6 +1907,8 @@
   function moduleReportHtml(moduleId) {
     var moduleNames={dashboard:'Relatório completo',accounts:'Relatório de contas',investments:'Relatório de investimentos',entries:'Relatório de transações',cards:'Relatório de cartões',invoices:'Relatório de faturas',salary:'Relatório de salário',subscriptions:'Relatório de assinaturas','home-expenses':'Relatório de gastos da casa',categories:'Relatório de categorias',reports:'Central de relatórios',settings:'Relatório de configurações',help:'Guia do sistema'};
     var title=moduleNames[moduleId] || 'Relatório';
+    if(moduleId==='store-credit')title='Relatório de crediários';
+    if(moduleId==='bills')title='Relatório de boletos';
     if(moduleId==='institutions')title='Relatório de instituições';
     var d=dashboard(selectedMonth), movements=monthlyMovements(selectedMonth), cardTransactions=state.cardTransactions.filter(function(t){return cardTransactionIsBilledIn(t,selectedMonth);}), cards=cardSummary(state.cards,selectedMonth,cardTransactions), salary=salaryTotals(selectedMonth), loanStats=loanPortfolioStats(state.loans), body='', kpis=[];
     var reportEntries=entriesForMonth(selectedMonth).map(function(item){var copy=clone(item);copy.sharedProfileName=getActiveProfile().name;return copy;}).concat(sharedEntriesForMonth(selectedMonth));
@@ -1889,6 +1938,21 @@
       kpis=[['Faturas abertas',money(sum(invoiceRows,function(row){return row.open;})),sum(invoiceRows,function(row){return row.open;})>0?'red':'green'],['Pagas',money(sum(invoiceRows,function(row){return row.paid;})),'green'],['Cartões',String(state.cards.length),'yellow']];
       body=reportSection('Faturas por cartão','Valores calculados pelas compras da competência selecionada.',reportTable(['Cartão','Vencimento','Fatura','Pago','Em aberto','Conta utilizada'],invoiceRows.map(function(row){return [escapeHtml(row.card.name),'Dia '+escapeHtml(row.card.dueDay),money(row.invoice),money(row.paid),'<strong class="'+(row.open>0?'red':'green')+'">'+money(row.open)+'</strong>',escapeHtml(row.account?row.account.name:'Não informado')];})))+
         reportSection('Compras da competência','Compras que compõem as faturas deste mês.',reportTable(['Descrição','Cartão','Categoria','Data','Valor'],cardTransactions.map(function(item){var card=state.cards.find(function(current){return current.id===item.cardId;});return [escapeHtml(item.title),escapeHtml(card?card.name:'Cartão removido'),escapeHtml(item.category),escapeHtml(item.date),money(cardBilledAmount(item,selectedMonth))];})));
+    } else if(moduleId==='bills') {
+      const pending=state.bills.filter(b=>b.status==='Pendente');
+      const late=b=>b.status==='Pendente' && parseDateBR(b.dueDate)<parseDateBR(todayBR());
+      kpis=[['Em aberto',moneyFromCents(sum(pending,b=>b.amountCents)),'yellow'],['Em atraso',String(pending.filter(late).length),'red'],['Total de boletos',String(state.bills.length),'muted']];
+      body=reportSection('Boletos cadastrados','Posição atual de todos os vencimentos.',reportTable(
+        ['Beneficiário','Descrição','Vencimento','Situação','Valor'],state.bills.slice().sort((a,b)=>parseDateBR(a.dueDate)-parseDateBR(b.dueDate))
+          .map(b=>[escapeHtml(b.payee),escapeHtml(b.description),escapeHtml(b.dueDate),late(b)?'Atrasado':escapeHtml(b.status),moneyFromCents(b.amountCents)])));
+    } else if(moduleId==='store-credit') {
+      const items=state.storeCredits;
+      const remaining=c=>Math.max(0,c.totalCents-Math.round(c.totalCents*c.paidInstallments/c.installments));
+      kpis=[['Em aberto',moneyFromCents(sum(items,remaining)),'yellow'],['Contratos',String(items.length),'muted'],['Quitados',String(items.filter(c=>c.paidInstallments>=c.installments).length),'green']];
+      body=reportSection('Crediários cadastrados','Posição atual de todas as compras.',reportTable(
+        ['Loja','Descrição','Parcelas pagas','Próximo vencimento','Total','Em aberto'],items.map(c=>[
+          escapeHtml(c.storeName),escapeHtml(c.description),c.paidInstallments+'/'+c.installments,c.paidInstallments>=c.installments?'Quitado':escapeHtml(storeCreditNextDue(c)),moneyFromCents(c.totalCents),moneyFromCents(remaining(c))])));
+
     } else if(moduleId==='salary') {
       kpis=[['Bruto',money(salary.record.grossSalary),'yellow'],['Proventos',money(salary.earnings),'green'],['Descontos',money(salary.deductions+salary.loanDeductions),'red'],['Líquido',money(salary.net),salary.net>=0?'green':'red']];
       body=reportSection('Composição do salário','Salário vigente e itens aplicados nesta competência.',reportTable(['Item','Tipo','Modo','Valor'],(salary.record.items||[]).map(function(item){return [escapeHtml(item.name),escapeHtml(item.type),escapeHtml(item.valueMode),'<strong class="'+(item.type==='Recebimento'?'green':'red')+'">'+money(salaryItemAmount(item,salary.record.grossSalary))+'</strong>'];})));
@@ -1926,8 +1990,10 @@
     return '<div class="loan-report-sheet module-report-sheet report-theme-'+reportTheme+'" id="module-report-sheet" data-report-theme="'+reportTheme+'"><div class="report-brand"><div class="report-brand-identity"><img src="/brand/rb-symbol.png" alt="Símbolo RB Gestão"><div><strong class="report-app-name">RB Gestão Financeira</strong><small>CONTROLE FINANCEIRO PESSOAL</small></div></div><div class="report-brand-meta"><span>'+escapeHtml(title).toUpperCase()+'</span><strong>Completo</strong><small>Perfil '+escapeHtml(getActiveProfile().name)+' · '+monthTitle(selectedMonth)+'</small></div></div><div class="report-kpis">'+kpis.map(function(item){return '<div><span>'+item[0]+'</span><strong class="'+item[2]+'">'+item[1]+'</strong><small>Competência selecionada</small></div>';}).join('')+'</div>'+body+'<footer>Gerado em '+formatDateBR(new Date())+' · RB Gestão Financeira</footer></div>';
   }
   function openModuleReport(moduleId) {
-    var name={dashboard:'Relatório completo do painel',accounts:'Relatório de contas',investments:'Relatório de investimentos',entries:'Relatório de transações',cards:'Relatório de cartões',invoices:'Relatório de faturas',salary:'Relatório de salário',subscriptions:'Relatório de assinaturas','home-expenses':'Relatório de gastos da casa',categories:'Relatório de categorias',reports:'Central de relatórios',settings:'Relatório de configurações',help:'Guia do sistema'}[moduleId]||'Relatório';
-    $('modal-root').innerHTML='<div class="modal-backdrop report-backdrop"><div class="modal report-modal"><div class="report-popup-toolbar"><div><strong>'+name+'</strong><small>O relatório acompanha o tema atual do aplicativo.</small></div><div class="row wrap"><button class="secondary-btn" data-action="print-loan-report">Imprimir / Salvar PDF</button><button class="danger-btn" data-action="close-modal">Fechar</button></div></div>'+moduleReportHtml(moduleId)+'</div></div>';
+    if (!canExportModule(moduleId)) return toast('Este perfil não pode exportar os dados deste relatório.');
+    if (moduleId==='loans') return openLoanReport('sintetico');
+    var name={bills:'Relatório de boletos','store-credit':'Relatório de crediários',institutions:'Relatório de instituições',dashboard:'Relatório completo do painel',accounts:'Relatório de contas',investments:'Relatório de investimentos',entries:'Relatório de transações',cards:'Relatório de cartões',invoices:'Relatório de faturas',salary:'Relatório de salário',subscriptions:'Relatório de assinaturas','home-expenses':'Relatório de gastos da casa',categories:'Relatório de categorias',reports:'Central de relatórios',settings:'Relatório de configurações',help:'Guia do sistema'}[moduleId]||'Relatório';
+    $('modal-root').innerHTML='<div class="modal-backdrop report-backdrop"><div class="modal report-modal"><div class="report-popup-toolbar"><div><strong>'+name+'</strong><small>Confira os dados antes de imprimir.</small></div><div class="row wrap"><button class="secondary-btn" data-action="print-loan-report" data-report-module="'+moduleId+'">Imprimir / Salvar PDF</button><button class="danger-btn" data-action="close-modal">Fechar</button></div></div>'+moduleReportHtml(moduleId)+'</div></div>';
   }
 
   function renderLoans() {
@@ -2162,9 +2228,9 @@
       var profileChoices=profiles.map(function(profile){var mandatory=houseRequired&&profile.kind==='home';return '<label class="permission-profile-choice '+(mandatory?'is-required':'')+'"><input type="checkbox" data-permission-profile="'+screen.id+'" value="'+profile.id+'" '+(permission.profileIds.indexOf(profile.id)>=0||mandatory?'checked':'')+' '+(mandatory?'disabled':'')+'><span>'+profileAvatarHtml(profile,'profile-avatar-mini')+'<b>'+escapeHtml(profile.name)+'</b><small>'+(profile.kind==='home'?'Perfil Casa':(isAdministrator(profile)?'Administrador':'Perfil pessoal'))+'</small></span></label>';}).join('');
       var operations=root.RBPermissionService.OPERATIONS.map(function(operation){var required=houseRequired&&operation==='view';return '<label class="permission-operation"><input type="checkbox" data-permission-operation="'+screen.id+'" value="'+operation+'" '+(permission.operations[operation]||required?'checked':'')+' '+(required?'disabled':'')+'> '+operationLabels[operation]+'</label>';}).join('');
       var summary=permission.mode==='none'?'Módulo bloqueado':permission.mode==='individual'?'Somente dados próprios':'Dados próprios + '+permission.profileIds.length+' perfil(is) autorizado(s)';
-      return '<article class="permission-module-card" data-permission-card="'+screen.id+'"><div class="permission-module-heading"><span class="nav-icon">'+screen.icon+'</span><span><strong>'+escapeHtml(screen.title)+'</strong><small>'+escapeHtml(screen.subtitle||'')+'</small></span><span class="permission-effective-summary">'+escapeHtml(summary)+'</span></div><div class="permission-mode-row">'+Object.keys(modeLabels).map(function(mode){var disabled=houseRequired&&mode!=='shared';return '<label class="permission-mode '+(permission.mode===mode?'selected':'')+'"><input type="radio" name="permission-mode-'+screen.id+'" data-permission-mode="'+screen.id+'" value="'+mode+'" '+(permission.mode===mode?'checked':'')+' '+(disabled?'disabled':'')+'><span>'+modeLabels[mode]+'</span></label>';}).join('')+'</div><div class="permission-shared-profiles" '+(permission.mode==='shared'?'':'hidden')+'><strong>Perfis financeiros autorizados</strong><p>O próprio perfil já está incluído. Marque somente quem poderá ser consultado.</p><div class="permission-profile-grid">'+profileChoices+'</div></div><div class="permission-operations"><strong>Operações permitidas</strong><div>'+operations+'</div></div>'+(houseRequired?'<div class="permission-house-rule">🏠 A visualização das despesas da Casa é obrigatória enquanto este usuário for membro ativo.</div>':'')+'</article>';
+      return '<article class="permission-module-card" data-permission-card="'+screen.id+'"><div class="permission-module-heading"><span class="nav-icon">'+icon(screen.id)+'</span><span><strong>'+escapeHtml(screen.title)+'</strong><small>'+escapeHtml(screen.subtitle||'')+'</small></span><span class="permission-effective-summary">'+escapeHtml(summary)+'</span></div><div class="permission-mode-row">'+Object.keys(modeLabels).map(function(mode){var disabled=houseRequired&&mode!=='shared';return '<label class="permission-mode '+(permission.mode===mode?'selected':'')+'"><input type="radio" name="permission-mode-'+screen.id+'" data-permission-mode="'+screen.id+'" value="'+mode+'" '+(permission.mode===mode?'checked':'')+' '+(disabled?'disabled':'')+'><span>'+modeLabels[mode]+'</span></label>';}).join('')+'</div><div class="permission-shared-profiles" '+(permission.mode==='shared'?'':'hidden')+'><strong>Perfis financeiros autorizados</strong><p>O próprio perfil já está incluído. Marque somente quem poderá ser consultado.</p><div class="permission-profile-grid">'+profileChoices+'</div></div><div class="permission-operations"><strong>Operações permitidas</strong><div>'+operations+'</div></div>'+(houseRequired?'<div class="permission-house-rule">🏠 A visualização das despesas da Casa é obrigatória enquanto este usuário for membro ativo.</div>':'')+'</article>';
     }).join('');
-    return '<section class="card settings-section permissions-settings-card"><div class="settings-heading"><div><span class="settings-kicker">USUÁRIOS E COMPARTILHAMENTO</span><div class="card-title">Permissões por módulo e perfil</div><p class="card-subtitle">Cada usuário mantém seus próprios dados. O modo compartilhado libera apenas os perfis financeiros marcados abaixo.</p></div><span class="settings-icon">🔐</span></div><div class="permissions-toolbar"><label><span>Configurar usuário</span><select class="select" id="permissions-profile-select">'+options+'</select></label><button class="lime-btn" data-action="save-profile-permissions">Salvar alterações</button><button class="secondary-btn" data-action="new-profile">+ Adicionar usuário</button></div><div class="permission-copy-panel"><div><strong>Copiar configuração</strong><small>Revise o destino antes de salvar: a cópia pode ampliar o acesso a dados particulares.</small></div><select class="select" id="permissions-copy-source" '+(!copyOptions?'disabled':'')+'><option value="">Escolha a origem</option>'+copyOptions+'</select><button class="secondary-btn" data-action="copy-profile-permissions" '+(!copyOptions?'disabled':'')+'>Copiar para '+escapeHtml(target.name)+'</button></div><div class="permission-privacy-warning">⚠ Compartilhamento nunca é global: cada módulo exige modo Compartilhado e seleção explícita dos perfis autorizados.</div><div class="permissions-grid">'+cards+'</div></section>';
+    return '<section class="card settings-section permissions-settings-card"><div class="settings-heading"><div><span class="settings-kicker">USUÁRIOS E COMPARTILHAMENTO</span><div class="card-title">Permissões por módulo e perfil</div><p class="card-subtitle">Cada usuário mantém seus próprios dados. O modo compartilhado libera apenas os perfis financeiros marcados abaixo.</p></div><span class="settings-icon">'+icon('lock')+'</span></div><div class="permissions-toolbar"><label><span>Configurar usuário</span><select class="select" id="permissions-profile-select">'+options+'</select></label><button class="lime-btn" data-action="save-profile-permissions">Salvar alterações</button><button class="secondary-btn" data-action="new-profile">+ Adicionar usuário</button></div><div class="permission-copy-panel"><div><strong>Copiar configuração</strong><small>Revise o destino antes de salvar: a cópia pode ampliar o acesso a dados particulares.</small></div><select class="select" id="permissions-copy-source" '+(!copyOptions?'disabled':'')+'><option value="">Escolha a origem</option>'+copyOptions+'</select><button class="secondary-btn" data-action="copy-profile-permissions" '+(!copyOptions?'disabled':'')+'>Copiar para '+escapeHtml(target.name)+'</button></div><div class="permission-privacy-warning">⚠ Compartilhamento nunca é global: cada módulo exige modo Compartilhado e seleção explícita dos perfis autorizados.</div><div class="permissions-grid">'+cards+'</div></section>';
   }
   function saveProfilePermissions() {
     if (!isAdministrator(getActiveProfile())) return toast('Somente o administrador pode alterar permissões.');
@@ -2210,7 +2276,7 @@
   function renderRemoteAccessSettings() {
     if(!isAdministrator(getActiveProfile())) return '<section class="card settings-section remote-access-card"><h2>Acesso remoto e mobile</h2><p>Somente o administrador pode consultar e gerenciar os vínculos deste computador.</p></section>';
     if(!root.rbDesktop || !root.rbDesktop.sync) {
-      return '<section class="card settings-section remote-access-card"><div class="settings-heading"><div><span class="settings-kicker">ACESSO REMOTO E MOBILE</span><h2 class="card-title">Computador vinculado</h2><p class="card-subtitle">Este dispositivo utiliza a conexão segura com o RB Gestão Windows.</p></div><span class="settings-icon">📱</span></div><p>O computador e o serviço remoto precisam permanecer ligados. Gerencie o código e os dispositivos pelo aplicativo Windows.</p>'+(location.protocol==='https:'?'<div class="row wrap"><button class="secondary-btn" data-action="unlink-remote-device">Desvincular dispositivo</button></div>':'')+'</section>';
+      return '<section class="card settings-section remote-access-card"><div class="settings-heading"><div><span class="settings-kicker">ACESSO REMOTO E MOBILE</span><h2 class="card-title">Computador vinculado</h2><p class="card-subtitle">Este dispositivo utiliza a conexão segura com o RB Gestão Windows.</p></div><span class="settings-icon">'+icon('phone')+'</span></div><p>O computador e o serviço remoto precisam permanecer ligados. Gerencie o código e os dispositivos pelo aplicativo Windows.</p>'+(location.protocol==='https:'?'<div class="row wrap"><button class="secondary-btn" data-action="unlink-remote-device">Desvincular dispositivo</button></div>':'')+'</section>';
     }
     var url=remoteAccessStatus.publicUrl||'';
     var link=remoteAccessStatus.accessUrl||(url?url+'/mobile':'');
@@ -2273,8 +2339,7 @@
     var tabsHtml = Object.keys(tabs).map(function(id) {
       return '<button type="button" role="tab" id="settings-tab-'+id+'" aria-controls="settings-panel" aria-selected="'+(settingsTab===id)+'" class="settings-tab '+(settingsTab===id?'active':'')+'" data-action="settings-tab" data-tab="'+id+'">'+tabs[id]+'</button>';
     }).join('');
-    var mobileLayout = root.innerWidth <= 760 ? ' style="position:relative;left:-248px;width:calc(100vw - 32px);max-width:none"' : '';
-    return '<div id="settings-page" class="settings-page"'+mobileLayout+'><div class="settings-container"><nav class="settings-tabs" role="tablist" aria-label="Configurações">'+tabsHtml+'</nav><div id="settings-panel" class="settings-content" role="tabpanel" aria-labelledby="settings-tab-'+settingsTab+'">'+panel+'</div></div></div>';
+    return '<div id="settings-page" class="settings-page"><div class="settings-container"><nav class="settings-tabs" role="tablist" aria-label="Configurações">'+tabsHtml+'</nav><div id="settings-panel" class="settings-content" role="tabpanel" aria-labelledby="settings-tab-'+settingsTab+'">'+panel+'</div></div></div>';
   }
 
   function renderEnvironmentSettings() {
@@ -2292,7 +2357,7 @@
   }
 
   function renderAppearanceSettings() {
-    return '<section class="card settings-section appearance-settings-card"><div class="settings-heading"><div><span class="settings-kicker">APARÊNCIA E NAVEGAÇÃO</span><div class="card-title">Preferências do aplicativo</div><p class="card-subtitle">Personalize como o RB Gestão abre e é exibido.</p></div><span class="settings-icon">⚙️</span></div><div class="settings-fields"><label class="setting-row"><span><strong>Tema do aplicativo</strong><small>Escolha o modo mais confortável para sua leitura.</small></span><select class="select" id="settings-theme"><option value="dark" '+(appTheme==='dark'?'selected':'')+'>Modo escuro</option><option value="light" '+(appTheme==='light'?'selected':'')+'>Modo claro</option></select></label><label class="setting-row"><span><strong>Competência ao abrir</strong><small>Define o mês inicial em uma nova abertura.</small></span><select class="select" id="settings-start-month"><option value="next" '+(appSettings.startMonth==='next'?'selected':'')+'>Próximo mês</option><option value="current" '+(appSettings.startMonth==='current'?'selected':'')+'>Mês atual</option></select></label></div></section>';
+    return '<section class="card settings-section appearance-settings-card"><div class="settings-heading"><div><span class="settings-kicker">APARÊNCIA E NAVEGAÇÃO</span><div class="card-title">Preferências do aplicativo</div><p class="card-subtitle">Personalize como o RB Gestão abre e é exibido.</p></div><span class="settings-icon">'+icon('sliders')+'</span></div><div class="settings-fields"><label class="setting-row"><span><strong>Tema do aplicativo</strong><small>Escolha o modo mais confortável para sua leitura.</small></span><select class="select" id="settings-theme"><option value="dark" '+(appTheme==='dark'?'selected':'')+'>Modo escuro</option><option value="light" '+(appTheme==='light'?'selected':'')+'>Modo claro</option></select></label><label class="setting-row"><span><strong>Competência ao abrir</strong><small>Define o mês inicial em uma nova abertura.</small></span><select class="select" id="settings-start-month"><option value="next" '+(appSettings.startMonth==='next'?'selected':'')+'>Próximo mês</option><option value="current" '+(appSettings.startMonth==='current'?'selected':'')+'>Mês atual</option></select></label></div></section>';
   }
 
   function renderBackupSettings() {
@@ -2301,23 +2366,24 @@
     var lastDate = backupStatus.lastBackupAt ? new Date(backupStatus.lastBackupAt).toLocaleString('pt-BR') : 'Nenhum backup automático ainda';
     var folder = backupStatus.folder || 'A pasta será definida pelo Windows na primeira execução instalada';
     var automaticAvailable = Boolean(root.rbDesktop && root.rbDesktop.backup);
-    return '<section class="card settings-section backup-settings-card"><div class="settings-heading"><div><span class="settings-kicker">PROTEÇÃO AUTOMÁTICA</span><div class="card-title">Backup</div><p class="card-subtitle">Salva usuários, permissões, fotos e toda a base financeira em arquivos JSON.</p></div><span class="settings-icon">🛡️</span></div><div class="grid grid-3 settings-summary">'+metricCard('Perfis',String(profileStore.profiles.length),'lime')+metricCard('Registros compartilhados',String(count),'yellow')+metricCard('Versão',String(state.version||'2.0.17-windows').replace('-windows',''),'muted')+'</div><div class="settings-fields"><label class="setting-row"><span><strong>Backup automático</strong><small>Escolha quando o sistema deve proteger seus dados.</small></span><select class="select" id="settings-backup-mode">'+Object.keys(modeLabels).map(function(value){return '<option value="'+value+'" '+(appSettings.autoBackupMode===value?'selected':'')+'>'+modeLabels[value]+'</option>';}).join('')+'</select></label><label class="setting-row '+(appSettings.autoBackupMode==='on-close'||appSettings.autoBackupMode==='off'?'setting-disabled':'')+'"><span><strong>Horário diário</strong><small>O aplicativo precisa estar aberto nesse horário.</small></span><input class="input" id="settings-backup-time" type="time" value="'+appSettings.backupTime+'" '+(appSettings.autoBackupMode==='on-close'||appSettings.autoBackupMode==='off'?'disabled':'')+'></label><label class="setting-row"><span><strong>Cópias mantidas</strong><small>Os arquivos mais antigos são removidos automaticamente.</small></span><select class="select" id="settings-backup-retention">'+[7,15,30,60,90].map(function(value){return '<option value="'+value+'" '+(appSettings.backupRetention===value?'selected':'')+'>'+value+' backups</option>';}).join('')+'</select></label><div class="setting-row setting-folder"><span><strong>Pasta de destino</strong><small title="'+escapeHtml(folder)+'">'+escapeHtml(folder)+'</small></span><button class="secondary-btn" data-action="choose-backup-folder" '+(!automaticAvailable?'disabled':'')+'>Escolher pasta</button></div></div><div class="backup-status '+(backupStatus.lastError?'has-error':'')+'"><span class="backup-status-dot"></span><div><strong>'+(backupStatus.lastError?'Falha no último backup':'Proteção configurada')+'</strong><small>'+(backupStatus.lastError?escapeHtml(backupStatus.lastError):escapeHtml(lastDate))+'</small></div></div><div class="row wrap settings-actions"><button class="lime-btn" data-action="save-local-backup">Salvar backup no computador</button><button class="lime-btn" data-action="run-auto-backup" '+(!automaticAvailable?'disabled':'')+'>Gerar backup agora</button><button class="secondary-btn" data-action="import-backup">Importar backup</button><button class="danger-btn" data-action="reset-data">Zerar base financeira</button></div><p class="form-note">O botão “Salvar backup no computador” baixa uma cópia JSON diretamente para a máquina atual. Ele não substitui nem apaga os dados da nuvem.</p>' + (!automaticAvailable?'<p class="form-note">A automação fica disponível no aplicativo Windows instalado.</p>':'') + '</section>';
+    return '<section class="card settings-section backup-settings-card"><div class="settings-heading"><div><span class="settings-kicker">PROTEÇÃO AUTOMÁTICA</span><div class="card-title">Backup</div><p class="card-subtitle">Salva usuários, permissões, fotos e toda a base financeira em arquivos JSON.</p></div><span class="settings-icon">'+icon('shield')+'</span></div><div class="grid grid-3 settings-summary">'+metricCard('Perfis',String(profileStore.profiles.length),'lime')+metricCard('Registros compartilhados',String(count),'yellow')+metricCard('Versão',String(state.version||'2.0.17-windows').replace('-windows',''),'muted')+'</div><div class="settings-fields"><label class="setting-row"><span><strong>Backup automático</strong><small>Escolha quando o sistema deve proteger seus dados.</small></span><select class="select" id="settings-backup-mode">'+Object.keys(modeLabels).map(function(value){return '<option value="'+value+'" '+(appSettings.autoBackupMode===value?'selected':'')+'>'+modeLabels[value]+'</option>';}).join('')+'</select></label><label class="setting-row '+(appSettings.autoBackupMode==='on-close'||appSettings.autoBackupMode==='off'?'setting-disabled':'')+'"><span><strong>Horário diário</strong><small>O aplicativo precisa estar aberto nesse horário.</small></span><input class="input" id="settings-backup-time" type="time" value="'+appSettings.backupTime+'" '+(appSettings.autoBackupMode==='on-close'||appSettings.autoBackupMode==='off'?'disabled':'')+'></label><label class="setting-row"><span><strong>Cópias mantidas</strong><small>Os arquivos mais antigos são removidos automaticamente.</small></span><select class="select" id="settings-backup-retention">'+[7,15,30,60,90].map(function(value){return '<option value="'+value+'" '+(appSettings.backupRetention===value?'selected':'')+'>'+value+' backups</option>';}).join('')+'</select></label><div class="setting-row setting-folder"><span><strong>Pasta de destino</strong><small title="'+escapeHtml(folder)+'">'+escapeHtml(folder)+'</small></span><button class="secondary-btn" data-action="choose-backup-folder" '+(!automaticAvailable?'disabled':'')+'>Escolher pasta</button></div></div><div class="backup-status '+(backupStatus.lastError?'has-error':'')+'"><span class="backup-status-dot"></span><div><strong>'+(backupStatus.lastError?'Falha no último backup':'Proteção configurada')+'</strong><small>'+(backupStatus.lastError?escapeHtml(backupStatus.lastError):escapeHtml(lastDate))+'</small></div></div><div class="row wrap settings-actions"><button class="lime-btn" data-action="save-local-backup">Salvar backup no computador</button><button class="lime-btn" data-action="run-auto-backup" '+(!automaticAvailable?'disabled':'')+'>Gerar backup agora</button><button class="secondary-btn" data-action="import-backup">Importar backup</button><button class="danger-btn" data-action="reset-data">Zerar base financeira</button></div><p class="form-note">O botão “Salvar backup no computador” baixa uma cópia JSON diretamente para a máquina atual. Ele não substitui nem apaga os dados da nuvem.</p>' + (!automaticAvailable?'<p class="form-note">A automação fica disponível no aplicativo Windows instalado.</p>':'') + '</section>';
   }
 
   function renderHelp() {
     return '<div class="toolbar"><div class="toolbar-left"><button class="secondary-btn" data-action="open-module-report" data-report-module="help">Relatório PDF</button></div></div><div class="help-intro card"><span class="pill yellow">GUIA DO SISTEMA</span><h2>Como usar o RB Gestão Financeira</h2><p>Este tutorial explica o fluxo completo do aplicativo. Comece cadastrando o salário e depois registre as demais movimentações. Consulte sempre o mês exibido no topo da tela.</p></div>' +
       '<div class="help-grid">' +
         helpSection('1','Primeiros passos','Prepare o sistema para começar','<ol><li>Abra <strong>Salário</strong> e defina o salário bruto.</li><li>Cadastre recebimentos, descontos e empréstimos CLT.</li><li>Registre receitas e despesas em <strong>Transações</strong>.</li><li>Cadastre cartões, empréstimos e assinaturas nos módulos correspondentes.</li></ol>') +
-        helpSection('2','Perfis de acesso','Usuários e permissões','<ul><li>Clique no avatar no alto da barra lateral para trocar de usuário.</li><li>Todos os usuários acessam a mesma base financeira.</li><li>Use <strong>+ Novo perfil</strong> para cadastrar nome, foto, cor e senha.</li><li>O administrador define quem pode visualizar, incluir ou editar em cada módulo.</li><li>Excluir um perfil remove apenas seu acesso e não apaga os dados financeiros.</li></ul>') +
-        helpSection('3','Mês, navegação e tema','Consulte cada competência','<ul><li>Use a seta na divisória da barra lateral para alternar entre o menu completo e somente os ícones.</li><li>Em <strong>Configurações</strong>, escolha Modo claro ou Modo escuro. A opção fica salva para as próximas aberturas.</li><li>Use as setas no topo para avançar ou voltar um mês.</li><li>Clique no nome do mês para retornar ao próximo mês em relação à data atual.</li><li>Os lançamentos e totais acompanham o mês selecionado.</li><li>Ao pressionar <strong>F5</strong>, a tela, o mês, os filtros, a ordenação e o formato do menu são preservados.</li></ul>') +
-        helpSection('4','Início e saldo previsto','Entenda o painel financeiro','<ul><li>O saldo considera salário líquido, receitas, despesas, empréstimos e assinaturas.</li><li>Entradas aumentam o saldo; saídas e descontos reduzem o saldo.</li><li>Os três totais de cartões servem para consulta e não alteram o saldo previsto.</li><li>As movimentações consolidadas mostram origem, data, situação e valor.</li></ul>') +
+        helpSection('2','Perfis de acesso','Usuários e permissões','<ul><li>Clique no avatar no fim do menu para trocar de perfil.</li><li>Cada perfil tem dados próprios e pode receber acesso a módulos compartilhados.</li><li>Use <strong>+ Novo perfil</strong> para cadastrar nome, foto, cor e senha.</li><li>O administrador define quem pode visualizar, incluir ou editar em cada módulo.</li></ul>') +
+        helpSection('3','Mês, navegação e tema','Consulte cada competência','<ul><li>No computador, use o botão ao lado da marca para recolher o menu. No celular, abra o menu no canto superior esquerdo.</li><li>Em <strong>Configurações</strong>, escolha Modo claro ou Modo escuro. A opção fica salva para as próximas aberturas.</li><li>Use as setas no topo para avançar ou voltar um mês.</li><li>Clique no nome do mês para escolher uma competência ou voltar ao mês atual.</li><li>Os lançamentos e totais acompanham o mês selecionado.</li><li>A busca do menu localiza um módulo pelo nome.</li></ul>') +
+        helpSection('4','Visão geral e saldo previsto','Entenda o painel financeiro','<ul><li>O saldo considera salário líquido, receitas, despesas, empréstimos e assinaturas.</li><li>O saldo atual considera o salário líquido e as movimentações realizadas.</li><li>Cartões e faturas aparecem separadamente.</li><li>Em <strong>Contas a pagar</strong>, uma parcela com pagamento parcial aparece pelo valor restante.</li></ul>') +
         helpSection('5','Transações','Receitas e despesas do dia a dia','<ul><li>Clique em <strong>Nova transação</strong> e informe descrição, valor, tipo, categoria, situação e data.</li><li>Use <strong>Previsto</strong> para valores ainda não realizados e <strong>Pago</strong> para valores concluídos.</li><li>A recorrência mensal cria lançamentos nos meses seguintes.</li><li>Ao editar uma transação recorrente, escolha no pop-up se deseja alterar somente a parcela selecionada ou todas as parcelas relacionadas. As datas e a numeração são preservadas.</li><li>Use <strong>Baixar</strong>, <strong>Estornar</strong>, <strong>Editar</strong> ou <strong>Excluir</strong> conforme necessário.</li></ul>') +
         helpSection('6','Cartões','Limites, compras e faturas','<ul><li>Cadastre o cartão com limite, fechamento, vencimento, cor e bandeira.</li><li>Em <strong>Nova compra</strong>, escolha cartão, categoria, data, parcelas e recorrência.</li><li>O sistema calcula limite total, comprometido, disponível, fatura e valor em aberto.</li><li>Use <strong>Pagar fatura</strong> para registrar pagamento integral, parcial ou parcelado.</li><li>Compras e faturas não entram no cálculo do saldo financeiro.</li></ul>') +
         helpSection('7','Salário e empréstimos CLT','Histórico mensal do salário líquido','<ul><li><strong>Recebimento</strong> adiciona comissão, bônus ou outro provento.</li><li><strong>Desconto</strong> registra INSS, faltas e demais deduções.</li><li><strong>Empréstimo CLT</strong> solicita o mês inicial e a quantidade de parcelas e aparece automaticamente nas competências seguintes.</li><li>Abra <strong>Parcelas</strong> para marcar competências atuais ou anteriores como pagas.</li><li>Valores podem ser fixos ou percentuais sobre o salário bruto.</li><li>O salário permanece válido nos meses seguintes até outro ser cadastrado.</li></ul>') +
         helpSection('8','Empréstimos','Contratos, movimentos e relatórios','<ul><li>Escolha <strong>Peguei emprestado</strong> para valores a pagar ou <strong>Emprestei para alguém</strong> para valores a receber.</li><li>No cadastro, escolha <strong>Valor total</strong>, <strong>Valor da parcela</strong> ou <strong>Somente montante</strong>.</li><li>Com <strong>Sem data limite</strong>, Valor total cria uma cobrança única aberta, enquanto Valor da parcela cria uma recorrência mensal.</li><li><strong>Somente montante</strong> guarda apenas o saldo, sem gerar cronograma. Use <strong>Baixar montante</strong> para registrar pagamentos totais ou parciais diretamente nele.</li><li>O painel mostra dívida total, saldo pendente, percentual recuperado e contratos em aberto ou quitados.</li><li>Use <strong>Baixar parcela</strong> para pagamentos totais ou parciais e <strong>Aumentar dívida</strong> para registrar novos valores no contrato.</li><li>Cada baixa parcial fica salva em <strong>Detalhes › Cronograma de parcelas</strong> como uma transação separada, com data, valor e estorno individual.</li><li>Em <strong>Gerenciar parcelas</strong>, exclua a última parcela, marque várias para exclusão conjunta, selecione todas ou remova o contrato inteiro. Baixas vinculadas às parcelas excluídas também são removidas.</li><li>Em <strong>Detalhes</strong>, acompanhe também o histórico de movimentos, o progresso e todo o cronograma.</li><li>Os relatórios <strong>Sintético</strong> e <strong>Detalhado</strong> abrem em uma pré-visualização. Escolha <strong>PDF claro</strong> ou <strong>PDF escuro</strong> e depois use <strong>Imprimir / Salvar PDF</strong>.</li></ul>') +
         helpSection('9','Assinaturas','Serviços e cobranças recorrentes','<ul><li>Cadastre nome, tipo, valor, ciclo, vencimento e data inicial.</li><li>O ciclo pode ser mensal, trimestral ou anual.</li><li>A cobrança entra no cálculo apenas quando for devida no mês selecionado.</li><li>Use <strong>Pausar</strong> para interromper temporariamente sem excluir.</li></ul>') +
-        helpSection('10','Filtros, ordenação e categorias','Encontre exatamente o que precisa','<ul><li>Use filtros por tipo, situação, categoria, direção, ciclo ou cartão.</li><li>Visão Geral, Transações e compras dos Cartões possuem filtros próprios por categoria.</li><li>Ordene por nome, data, valor, vencimento, fatura ou limite.</li><li>Em <strong>Categorias</strong>, filtre por grupo e crie nomes personalizados para cada módulo.</li><li>Cada categoria possui uma cor exclusiva aplicada nos gráficos e listas. Novas categorias recebem automaticamente uma cor diferente.</li><li>Use <strong>Definir cor</strong> para personalizar; o sistema impede que duas categorias utilizem a mesma cor.</li><li>Excluir uma categoria não apaga lançamentos que já a utilizam.</li></ul>') +
-        helpSection('11','Configurações e backup','Personalize e proteja seus dados','<ul><li>Na aba <strong>Configurações</strong>, escolha tema e competência inicial.</li><li>Ative o backup <strong>diário</strong>, <strong>ao fechar</strong> ou utilize as duas opções juntas.</li><li>No modo diário, defina o horário; o aplicativo precisa estar aberto nesse momento.</li><li>Escolha a pasta, a quantidade de cópias mantidas ou use <strong>Gerar backup agora</strong>.</li><li><strong>Exportar manualmente</strong> cria um JSON para transferência; <strong>Importar backup</strong> restaura os dados.</li><li><strong>Zerar perfil atual</strong> não altera os demais perfis.</li><li>A desinstalação não apaga automaticamente os dados locais.</li></ul>') +
+        helpSection('10','Filtros, ordenação e categorias','Encontre exatamente o que precisa','<ul><li>Use filtros por tipo, situação, categoria, direção, ciclo ou cartão.</li><li>Visão Geral, Transações e compras dos Cartões possuem filtros próprios por categoria.</li><li>Ordene por nome, data, valor, vencimento, fatura ou limite.</li><li>Em <strong>Categorias</strong>, filtre por grupo e crie nomes personalizados para cada módulo.</li><li>As cores das categorias ajudam a localizar as transações na lista. Novas categorias recebem automaticamente uma cor diferente.</li><li>Use <strong>Definir cor</strong> para personalizar.</li><li>Excluir uma categoria não apaga lançamentos que já a utilizam.</li></ul>') +
+        helpSection('11','Configurações e backup','Preferências do perfil','<ul><li>Na aba <strong>Aparência</strong>, escolha o tema e a competência inicial.</li><li>Em <strong>Backup</strong>, exporte uma cópia dos dados em JSON. Guarde o arquivo em um local privado.</li></ul>') +
+        helpSection('12','Relatórios','Da visão mensal ao lançamento','<ol><li>Escolha o mês final no topo da tela e o período de 1, 3, 6 ou 12 meses.</li><li>Alterne entre <strong>Fluxo mensal</strong>, <strong>Por categoria</strong> e <strong>Movimentações</strong>. Use os filtros para detalhar o resultado.</li><li>Com permissão para exportar, use <strong>Baixar CSV</strong> para abrir no Excel ou <strong>Imprimir / PDF</strong> para salvar todas as páginas.</li><li>Use <strong>PDFs por módulo</strong> para conferir boletos, crediários e outros cadastros separadamente.</li></ol>') +
       '</div><div class="help-callout card"><strong>Dica:</strong> antes de excluir muitos registros ou zerar a base, exporte um backup para poder recuperar as informações.</div>';
   }
   function helpSection(number, title, subtitle, content) {
@@ -2339,7 +2405,8 @@
     return '<div class="field form-full"><label for="' + name + '">' + label + '</label><textarea class="textarea" id="' + name + '" name="' + name + '">' + escapeHtml(value || '') + '</textarea></div>';
   }
   function showModal(title, desc, body, onSubmit, size) {
-    $('modal-root').innerHTML = '<div class="modal-backdrop"><div class="modal ' + (size || '') + '"><h2>' + escapeHtml(title) + '</h2><p class="modal-desc">' + escapeHtml(desc || '') + '</p><form id="modal-form">' + body + '<div class="actions"><button type="button" class="secondary-btn" data-action="close-modal">Cancelar</button><button type="submit" class="primary-btn">Salvar</button></div></form></div></div>';
+    $('modal-root').innerHTML = '<div class="modal-backdrop"><div class="modal ' + (size || '') + '" role="dialog" aria-modal="true" aria-labelledby="form-heading"><div class="modal-title-row"><h2 id="form-heading">' + escapeHtml(title) + '</h2><button type="button" class="modal-close" data-action="close-modal" aria-label="Fechar">'+icon('close')+'</button></div><p class="modal-desc">' + escapeHtml(desc || '') + '</p><form id="modal-form">' + body + '<div class="actions"><button type="button" class="secondary-btn" data-action="close-modal">Cancelar</button><button type="submit" class="primary-btn">Salvar</button></div></form></div></div>';
+    $('modal-form').querySelector('input:not([type="hidden"]):not([disabled]),select,textarea')?.focus({preventScroll:true});
     $('modal-form').onsubmit = function(ev){ ev.preventDefault(); Promise.resolve(onSubmit(new FormData(ev.target))).catch(function(){ toast('Não foi possível salvar.'); }); };
   }
   function closeModal() { if (profileUnlockRequired || profileSelectionRequired) return; $('modal-root').innerHTML = ''; }
@@ -2459,7 +2526,7 @@
   }
 
   function openEntryForm(entry) {
-    entry = entry || { id:'', title:'', amount:'', type:'Despesa', category: state.categories.expense[0], date: todayBR(), status:'Previsto', notes:'' };
+    entry = entry || { id:'', title:'', amount:'', type:'Despesa', category: state.categories.expense[0], date: formatDateBR(addMonthsDate(new Date(),monthDistanceBetween(monthKey(new Date()),selectedMonth))), status:'Previsto', notes:'' };
     var cats = entry.type === 'Receita' ? state.categories.income : state.categories.expense;
     var recurrenceFields = entry.id ? '' : selectField('Recorrência', 'recurrenceMode', ['Somente este mês','Mensal fixa'], 'Somente este mês') + field('Quantidade de meses', 'recurrenceMonths', 'number', '12', 'min="1" max="360"');
     var body = '<div class="form-grid">' +
@@ -2925,6 +2992,7 @@
   }
   function actionModule(action, button) {
     action=String(action||'');
+    if(action==='print-loan-report'&&button)return button.dataset.reportModule||'loans';
     if(action.indexOf('investment')>=0)return 'investments';
     if(action.indexOf('saving')>=0)return 'accounts';
     if(action==='new-entry'||action.indexOf('entry')>=0)return 'entries';
@@ -2942,6 +3010,7 @@
   }
   function actionPermission(action) {
     action=String(action||'');
+    if(action.startsWith('insight-'))return '';
     if(!action||['settings-tab','copy-pairing-code','copy-browser-link','copy-remote-access-link','copy-bill-line','show-bill-barcode','mobile-sidebar','toggle-sidebar','close-modal','cancel-profile-unlock','open-profiles','switch-profile','loan-details','salary-loan-details','toggle-all-loan-installments','open-inactive-accounts','open-inactive-cards','saving-history','investment-history','home-bill-history','check-for-updates','force-update','open-permissions-popout','verify-update-modal','download-update-modal','pay-home-bill','approve-pairing','deny-pairing','set-device-status','toggle-consolidated-view'].indexOf(action)>=0)return '';
     if(['new-profile','edit-profile','delete-profile','save-profile-permissions','copy-profile-permissions','manage-investment-categories'].indexOf(action)>=0)return 'administer';
     if(action.indexOf('delete-')===0)return 'delete';
@@ -2960,6 +3029,7 @@
     $('modal-root').innerHTML='<div class="modal-backdrop"><div class="modal permissions-popout large"><button class="modal-close" data-action="close-modal">×</button>'+renderProfilePermissionsSettings()+'</div></div>';
   }
   function canRunAction(action,button) {
+    if (action==='open-module-report' && button) return canExportModule(button.dataset.reportModule);
     var permission=actionPermission(action);
     return !permission||hasModulePermission(actionModule(action,button),permission);
   }
@@ -2972,20 +3042,56 @@
   }
 
   function handleClick(ev) {
-    if (isMobileSidebar() && $('app-shell').classList.contains('mobile-sidebar-open') && !ev.target.closest('#sidebar')) setMobileSidebar(false);
+    if (isMobileSidebar() && $('app-shell').classList.contains('mobile-sidebar-open') && !ev.target.closest('#sidebar')) {
+      setMobileSidebar(false);
+      return;
+    }
     var btn = ev.target.closest('button');
     if (!btn) return;
     var screen = btn.getAttribute('data-screen');
-    if (screen) { if (isMobileSidebar()) setMobileSidebar(false); return setScreen(screen); }
+    if (screen) return setScreen(screen);
     var action = btn.getAttribute('data-action');
     var id = btn.getAttribute('data-id');
     if (!action) return;
     if(root.RBCommercial){var premiumFeature=action==='new-profile'?'multipleProfiles':action==='save-profile-permissions'?'permissions':(actionModule(action,btn)==='investments'&&actionPermission(action)?'investments':null);if(premiumFeature&&!root.RBCommercial.check(premiumFeature))return;}
-    if (isMobileSidebar() && $('app-shell').classList.contains('mobile-sidebar-open')) setMobileSidebar(true);
+    if (action==='open-profiles' && isMobileSidebar()) setMobileSidebar(false);
     if (action === 'toggle-theme') return toggleAppTheme();
+    if (action==='insight-filters') {
+      dashboardFiltersOpen=!dashboardFiltersOpen;
+      if (!dashboardFiltersOpen) viewOptions.dashboard={type:'Todos',category:'Todos',sort:'date-desc'};
+      render();
+      return;
+    }
+    if (action==='insight-view' && hasModulePermission('reports','view')) {
+      if (activeScreen!=='reports') {
+        reportOptions={...defaultReportOptions(),months:1};
+        if (btn.dataset.view==='category') reportOptions.type='Despesa';
+        if (btn.dataset.view==='records' && dashboardFiltersOpen) {
+          reportOptions.type=viewOptions.dashboard.type==='Todos'?'':viewOptions.dashboard.type;
+          reportOptions.category=viewOptions.dashboard.category==='Todos'?'':viewOptions.dashboard.category;
+        }
+      }
+      reportOptions.view=btn.dataset.view;
+      reportOptions.page=1;
+      return setScreen('reports');
+    }
+    if (action==='insight-reset') {reportOptions={...defaultReportOptions(),view:reportOptions.view}; return render();}
+    if (action==='insight-page') {
+      reportOptions.page=Number(btn.dataset.page);
+      render();
+      $('fi-results').scrollIntoView({block:'start'});
+      return;
+    }
     if (!canRunAction(action,btn)) return toast('Este perfil não possui permissão para esta ação.');
+    if (action==='print-insight' || action==='export-insight') return exportInsight(action);
     if (action === 'open-module-report') return openModuleReport(btn.getAttribute('data-report-module'));
-    if (action === 'toggle-sidebar') return toggleSidebar();
+    if (action === 'toggle-sidebar') {
+      if (!sidebarCollapsed && navSearchText) {
+        navSearchText=$('nav-search').value='';
+        renderNav();
+      }
+      return toggleSidebar();
+    }
     if (action === 'mobile-sidebar') return toggleMobileSidebar();
     if (action === 'cancel-profile-unlock') { profileUnlockRequired = false; return closeModal(); }
     if (action === 'close-modal') return closeModal();
@@ -3157,13 +3263,16 @@
     loadThemeState();
     loadSidebarState();
     document.addEventListener('click', handleClick);
-    function ensureResponsiveShell() { if (isMobileSidebar()) { $('app-shell').style.setProperty('grid-template-columns','0 minmax(0,1fr)','important'); $('app-shell').querySelector('.main').style.setProperty('grid-column','2','important'); } }
-    root.addEventListener('resize', ensureResponsiveShell);
-    ensureResponsiveShell();
-    document.addEventListener('keydown', function(ev){ if (ev.key === 'Escape') closeModal(); });
-    $('prev-month').addEventListener('click', function(){ selectedMonth = addMonthsKey(selectedMonth, -1); saveUiState(); render(); });
-    $('next-month').addEventListener('click', function(){ selectedMonth = addMonthsKey(selectedMonth, 1); saveUiState(); render(); });
-    $('month-label').addEventListener('click', function(){ selectedMonth = addMonthsKey(monthKey(new Date()), 1); saveUiState(); render(); toast('Voltou para o próximo mês.'); });
+    root.matchMedia('(max-width: 760px)').addEventListener('change',()=>setMobileSidebar(false));
+    document.addEventListener('keydown', function(ev){
+      if(ev.key==='Escape') {
+        if ($('app-shell').classList.contains('mobile-sidebar-open')) setMobileSidebar(false);
+        else closeModal();
+      }
+    });
+    $('prev-month').addEventListener('click',()=>changeMonth(addMonthsKey(selectedMonth,-1)));
+    $('next-month').addEventListener('click',()=>changeMonth(addMonthsKey(selectedMonth,1)));
+    $('month-label').addEventListener('click',chooseMonth);
     $('nav-search').addEventListener('input', function(ev){ navSearchText = ev.target.value; renderNav(); });
     $('content').addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'search-box') { searchText = ev.target.value; render(); var box=$('search-box'); if(box){ box.focus(); box.selectionStart = box.selectionEnd = box.value.length; } } });
     $('content').addEventListener('change', function(ev){
@@ -3176,6 +3285,14 @@
         return;
       }
       if (!target.id) return;
+      if (target.id==='dashboard-period') {dashboardMonths=Number(target.value);render();$(target.id).focus({preventScroll:true});return;}
+      if (['insight-months','insight-category','insight-type','insight-status'].includes(target.id)) {
+        reportOptions[target.id.slice(8)]=target.value;
+        reportOptions.page=1;
+        render();
+        $(target.id).focus({preventScroll:true});
+        return;
+      }
       if (target.id === 'permissions-profile-select') { permissionsProfileId=target.value; render(); return; }
       if (target.id.indexOf('settings-') === 0) { if(!hasModulePermission('settings','edit')){toast('Este perfil não pode editar configurações.');render();return;} return updateSetting(target); }
       if (target.id === 'home-current-resident') { homeExpensesData().currentResidentId=target.value; saveState(); render(); return; }

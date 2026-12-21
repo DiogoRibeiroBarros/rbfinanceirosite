@@ -16,7 +16,7 @@ function localSql(sql) {
 async function api(path, token, data, method) {
   const response = await fetch(base + path, {
     method: method || (data === undefined ? 'GET' : 'POST'),
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+    headers: { connection: 'close', 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
     body: data === undefined ? undefined : JSON.stringify(data)
   });
   return { status: response.status, data: await response.json() };
